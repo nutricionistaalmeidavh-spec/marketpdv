@@ -30,7 +30,7 @@ F1 atalhos · F2 buscar · F3 código de barras · F5 dinheiro · F6 cartão · 
 ## O que é e o que ainda não é
 
 - **Implementado:** tela de caixa completa no front-end, com regras de venda em `src/domain` (valores em centavos) e testes; estado salvo no navegador (`localStorage`).
-- **Não é ainda:** sem banco de dados, login, estoque, cadastro de produtos ou emissão fiscal. O catálogo é de demonstração, com nomes e códigos fictícios. Os próximos passos estão em [docs/ROADMAP.md](docs/ROADMAP.md).
+- **Não é ainda:** sem banco de dados, login, estoque, cadastro de produtos ou emissão fiscal. O catálogo é de demonstração, com nomes e códigos fictícios. O roadmap final, comparado ao POSPDV, está em [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Estrutura
 

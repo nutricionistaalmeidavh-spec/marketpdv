@@ -1,25 +1,112 @@
-# Roadmap
+# MarketPDV: roadmap final (sem fiscal)
 
-`[x]` só com código e teste. Homologação em hardware real é item separado.
+PDV local-first para mercado e conveniência. Base de comparação: POSPDV (mesma stack: Node 22, `node:sqlite`, Electron). Onde a coluna "Origem" cita um módulo do POSPDV, a regra é portar a lógica e os testes, adaptando ao front-end React deste repo, e não reescrever do zero.
 
-## P0 – Fundação
-- [x] Tela de caixa (layout da imagem de referência), regras de venda em centavos, testes de domínio
-- [x] Casca Electron endurecida (contextIsolation, sandbox, preload com allowlist)
-- [ ] SQLite (`node:sqlite`) com migrations; venda como transação imutável; numeração de venda persistida
-- [ ] Primeiro acesso seguro, login e perfis (RBAC no backend), auditoria
-- [ ] Abertura e fechamento de caixa (suprimento, sangria, conferência)
-- [ ] Backup e restauração local
-- [ ] Instalador (electron-builder NSIS) e atualização automática com autorização
+Convenções:
+- `[x]` só com código e teste no CI. Homologação em máquina e periférico reais é item separado (`[H]`).
+- Dinheiro em centavos; quantidade em milésimos (kg, L, un); movimentos imutáveis; um ledger por saldo (estoque, caixa).
+- Cada etapa fecha com testes antes de começar a próxima.
 
-## P1 – Operação
-- [ ] Cadastro de produtos e importação CSV/XLSX com prévia
-- [ ] Estoque por movimentos (ledger), baixa fora da venda
-- [ ] Impressão térmica 58/80 mm do cupom não fiscal; leitor de código e balança
-- [ ] Relatórios e dashboard com dados reais
-- [ ] PWA na LAN com pareamento QR + PIN
+**Fora do escopo:** NF-e, NFC-e, SAT, SEFAZ e certificado fiscal. O cupom é sempre não fiscal; a emissão fiscal fica com uma solução externa.
 
-## P2 – Comercial
-- [ ] Licenciamento, trial, telemetria opt-in
+**Não entra (é de restaurante):** mesas, comandas, cozinha (KDS), app do garçom, delivery, fichas técnicas e cardápio por QR.
 
-## P3 – Diferenciais
-- [ ] Integrações (Pix com QR dinâmico, TEF), assistente IA opcional
+---
+
+## P0: Fundação
+
+| | Item | Origem no POSPDV |
+|---|---|---|
+| [x] | Tela de caixa: categorias, EAN, busca, carrinho, desconto, pagamento com troco, suspender, cancelar, último cupom, atalhos F1–F11 | (novo) |
+| [x] | Regras de venda em centavos com testes; fluxo Playwright com capturas | (novo) |
+| [x] | Casca Electron endurecida (contextIsolation, sandbox, preload com allowlist) | `desktop/main.cjs` |
+| [ ] | Servidor local (`node:http`) em 127.0.0.1 com API de comandos idempotentes (`commandId`) | `server/index.js`, `server/service.js` |
+| [ ] | SQLite com migrations aditivas, índices e checagem de integridade; venda gravada como transação imutável; numeração persistida | `server/store.js`, `server/sqlite-integrity.js` |
+| [ ] | Primeiro acesso seguro (sem senha padrão, só localhost, senha 12+), login individual, sessão com expiração | `server/auth.js` |
+| [ ] | Perfis e permissões por ação validadas no servidor (administrador, gerente, caixa) | `src/permissions.js` |
+| [ ] | Auditoria de comandos por usuário, com busca e paginação | `server/auth.js`, `server/index.js` |
+| [ ] | Chave de recuperação local de uso único | `server/auth.js`, `server/commercial.js` |
+| [ ] | Backup manual e automático com checksum, antes de cada atualização; restauração com prévia e cópia da base anterior | `server/backup.js`, `server/auto-backup.js` |
+| [ ] | CI: typecheck, testes, build e Playwright com capturas | `.github/workflows` |
+
+## P1: Operação do mercado
+
+**Caixa e turno**
+| | Item | Origem |
+|---|---|---|
+| [ ] | Abertura e fechamento de turno por operador; suprimento, sangria, contagem por cédula, fechamento cego com diferença | `server/finance.js`, `server/cash-context.js` |
+| [ ] | Pagamento misto (dinheiro + cartão + Pix na mesma venda) | `src/checkout-model.js` |
+| [ ] | Pix estático com QR Code e copia e cola, confirmação manual | `src/pix.js`, `src/pix-dialog.js` |
+| [ ] | Cartão crédito/débito, parcelado 2–12x, taxa fixa ou percentual | `server/card-forecast.js` |
+| [ ] | Fiado para cliente cadastrado, com vencimento e conta a receber | `src/checkout-model.js` |
+| [ ] | Cancelamento com motivo; devolução e troca de venda concluída | `server/sales-returns.js`, `src/returns-model.js` |
+| [ ] | Caixa rápido: favoritos por operador, desfazer último item, cadastro rápido autorizado | `src/cashier-quick.js` |
+| [ ] | Vários caixas na mesma loja (terminais na LAN com conta própria) | `test/multi-cash*.test.js` |
+
+**Produtos e estoque**
+| | Item | Origem |
+|---|---|---|
+| [ ] | Cadastro de produtos: código interno e EAN (vários por produto), categoria, preço, custo, unidade (un/kg), ativo | `src/catalogo.js` |
+| [ ] | Variantes (tamanho, sabor) com SKU e estoque próprios | `server/domain.js` |
+| [ ] | Importação em massa CSV/XLSX com prévia e erro por linha; exportação | `server/spreadsheets.js` |
+| [ ] | Estoque por movimentos: entrada com custo médio, saída, ajuste, perda; baixa fora da transação da venda | `server/stock-logistics.js` |
+| [ ] | Lotes com validade e venda por FEFO; alerta de vencimento e estoque mínimo | `src/lotes.js` |
+| [ ] | Compras e fornecedores: pedido, recebimento parcial, devolução, conta a pagar | `server/purchases.js` |
+| [ ] | Promoções: preço por quantidade, kits, dias e horários | `src/promotions.js` |
+
+**Periféricos**
+| | Item | Origem |
+|---|---|---|
+| [ ] | Leitor de código de barras (HID) e câmera | `src/barcode.js` |
+| [ ] | Impressão do cupom não fiscal: ESC/POS por TCP, USB (spooler RAW) e serial, 58/80 mm; fila com reenvio conferido | `server/peripherals`, `server/hardware.js` |
+| [ ] | Gaveta de dinheiro (pulso ESC/POS) | `server/peripherals` |
+| [ ] | Balança (Toledo, Filizola, genérica) com duas leituras estáveis | `server/peripherals` |
+| [ ] | Etiqueta de balança EAN-13 com peso ou preço embutido; etiquetas de gôndola | `src/labels.js` |
+| [H] | Homologar cada impressora, gaveta, balança e leitor em equipamento real | |
+
+**Clientes**
+| | Item | Origem |
+|---|---|---|
+| [ ] | Cadastro de clientes com CPF opcional, telefone e endereços; histórico de compras | `server/customers.js` |
+| [ ] | Cupom por texto ou WhatsApp (envio manual, sem API) | `src/comandas.js` |
+
+## P2: Gestão e comercial
+
+| | Item | Origem |
+|---|---|---|
+| [ ] | Contas a pagar e receber, recorrências, liquidação parcial | `server/finance-advanced.js`, `server/recurrence.js` |
+| [ ] | Kanban financeiro, previsão de recebimentos de cartão | `src/finance-board.js` |
+| [ ] | Importação de extrato OFX | `src/ofx.js` |
+| [ ] | DRE gerencial com CMV | `server/reports.js` |
+| [ ] | Dashboard e relatórios reais em PDF e XLSX: vendas por período, produto, categoria, operador, forma de pagamento, curva ABC, margem | `server/reports.js`, `src/analytics-model.js` |
+| [ ] | Licenciamento pela Central ArtiSys (e-mail + código, trial, validação offline, falha de rede não bloqueia) | `docs/LICENCIAMENTO.md` |
+| [ ] | Instalador Windows NSIS, dados no perfil do usuário, aviso de atualização com autorização | `electron-builder.yml`, `desktop/update.cjs` |
+| [ ] | Onboarding de primeiro acesso, dispensável; estados vazios que orientam | `src/onboarding.js` |
+| [ ] | Telemetria opt-in, sem dados de venda ou cliente | |
+
+## P3: Celular, tablet e rede
+
+| | Item | Origem |
+|---|---|---|
+| [ ] | PWA na LAN com HTTPS/WSS e certificado local; administração só em 127.0.0.1 | `server/lan.js` |
+| [ ] | Pareamento de dispositivo por QR + PIN, credencial individual revogável | `server/pairing.js`, `server/devices.js` |
+| [ ] | Consulta de preço e estoque pelo celular; inventário e conferência de recebimento com a câmera | (novo) |
+| [ ] | Atualização em tempo real entre caixas (WebSocket com reconexão) | `server/realtime.js` |
+
+## P4: Diferenciais
+
+| | Item | Origem |
+|---|---|---|
+| [ ] | Sugestão de compra pelo giro e estoque mínimo | (novo) |
+| [ ] | Comissão por vendedor | `server/commissions.js` |
+| [ ] | Integrações opcionais: Pix com QR dinâmico, TEF | (novo) |
+| [ ] | Assistente IA opcional, em nuvem e substituível | (novo) |
+
+---
+
+## Antes de vender
+
+- [H] Instalação limpa e por cima de versão anterior, preservando dados
+- [H] Ativação, recuperação de senha e reinstalação com licença real
+- [H] Periféricos físicos homologados (lista de modelos testados no manual)
+- [ ] Manual do cliente, capturas com dados fictícios e página do produto
