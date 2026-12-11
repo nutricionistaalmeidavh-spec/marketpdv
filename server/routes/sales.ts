@@ -1,0 +1,27 @@
+import { registerRoute } from '../routes.ts';
+import { AppError } from '../errors.ts';
+import { getSale, lastSaleNumber } from '../commands/sales.ts';
+
+// Última venda do operador logado (reimpressão do cupom, F11) e próximo número.
+registerRoute({
+  method: 'GET',
+  path: '/api/sales/last',
+  permission: 'sale',
+  handler: ({ db, user }) => {
+    const r = db.prepare('SELECT id FROM sales WHERE operator_id = ? ORDER BY number DESC LIMIT 1').get(user!.id) as { id: string } | undefined;
+    return { sale: r ? getSale(db, { id: r.id }) : null, nextNumber: lastSaleNumber(db) + 1 };
+  },
+});
+
+registerRoute({
+  method: 'GET',
+  path: '/api/sales/by-number',
+  permission: 'reports',
+  handler: ({ db, url }) => {
+    const n = Number(url.searchParams.get('number'));
+    if (!Number.isSafeInteger(n) || n < 1) throw new AppError(400, 'Número inválido');
+    const sale = getSale(db, { number: n });
+    if (!sale) throw new AppError(404, 'Venda não encontrada');
+    return { sale };
+  },
+});
