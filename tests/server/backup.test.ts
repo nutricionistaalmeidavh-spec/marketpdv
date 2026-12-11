@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../../server/db.ts';
+import { MIGRATIONS } from '../../server/migrations/index.ts';
 import { executeCommand } from '../../server/commands.ts';
 import '../../server/commands/index.ts';
 import { autoBackup, backupBeforeMigrate, createBackup, inspectBackup, listBackups, restoreBackup } from '../../server/backup.ts';
 import { createLocalServer, listen } from '../../server/http.ts';
-import { cmd, makeUser, PASS } from './helpers.ts';
+import { cmd, makeUser, openCash, PASS } from './helpers.ts';
 
 const sale = { items: [{ productId: 'p1', name: 'Arroz', unitPrice: 1000, qty: 1000 }], payments: [{ method: 'pix', amount: 1000 }] };
 
@@ -23,6 +24,7 @@ test('backup com checksum, prévia e restauração com cópia da base anterior',
   try {
     let db = openDb(t.dbPath);
     const ana = makeUser(db, 'ana', 'admin');
+    openCash(db, ana);
     executeCommand(db, ana, cmd('sale.finalize', sale));
     const m = createBackup(db, t.backups, 'manual', Date.UTC(2026, 11, 11, 12));
     assert.equal(m.kind, 'manual');
@@ -101,7 +103,8 @@ test('atualização com migrations novas faz backup antes', () => {
     const db = openDb(t.dbPath, { beforeMigrate: backupBeforeMigrate(t.backups) });
     const pre = listBackups(t.backups).filter((m) => m.kind === 'pre-update');
     assert.equal(pre.length, 1);
-    assert.equal(pre[0].schemaVersion, 1);
+    // Versão do banco antes de reaplicar a 2 (a maior das que continuaram aplicadas; P1+ somam 0100...).
+    assert.equal(pre[0].schemaVersion, Math.max(...MIGRATIONS.map((m) => m.version).filter((v) => v !== 2)));
     db.close();
     // Reabrir sem migrations pendentes não cria outro.
     openDb(t.dbPath, { beforeMigrate: backupBeforeMigrate(t.backups) }).close();

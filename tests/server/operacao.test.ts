@@ -88,3 +88,30 @@ test('rotas de leitura: turno, estoque com alertas e importação CSV com prévi
     await srv.close();
   }
 });
+
+test('sale.finalize exige caixa aberto, lança o dinheiro líquido do troco e baixa estoque', () => {
+  const db = freshDb();
+  const admin = makeUser(db, 'admin', 'admin');
+  const caixa = makeUser(db, 'caixa', 'cashier');
+  executeCommand(db, admin, cmd('product.save', product));
+  executeCommand(db, admin, cmd('stock.receive', { sku: 'arroz', qty: 3000, unitCost: 2000 }));
+  const venda = {
+    customer: 'Consumidor final',
+    items: [{ productId: 'arroz', ean: '7891000315507', name: 'Arroz 5 kg', unitPrice: 2790, qty: 2000 }],
+    payments: [{ method: 'dinheiro', amount: 5000 }, { method: 'debito', amount: 1000 }],
+  };
+  assert.throws(() => executeCommand(db, caixa, cmd('sale.finalize', venda)), /Abra o caixa/);
+  executeCommand(db, caixa, cmd('cash.open', { opening: 2000 }));
+  const r = executeCommand(db, caixa, cmd('sale.finalize', venda)).result as any;
+  assert.equal(r.change, 420);
+  const book = loadCashBook(db, caixa.id);
+  const s = shiftSummary(book, book.shifts[0]);
+  assert.equal(s.byMethod.dinheiro, 4580);
+  assert.equal(s.byMethod.debito, 1000);
+  assert.equal(s.expectedCash, 6580);
+  assert.equal(balance(loadStock(db, ['arroz']), 'arroz'), 1000);
+  // vende mais do que tem: passa, mas avisa
+  const r2 = executeCommand(db, caixa, cmd('sale.finalize', { ...venda, payments: [{ method: 'pix', amount: 5580 }] })).result as any;
+  assert.deepEqual(r2.shortages, [{ sku: 'arroz', qty: 1000 }]);
+  assert.throws(() => executeCommand(db, caixa, cmd('sale.finalize', { ...venda, payments: [{ method: 'fiado', amount: 5580 }] })), /Fiado exige cliente/);
+});

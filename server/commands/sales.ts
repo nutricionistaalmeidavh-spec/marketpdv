@@ -5,9 +5,10 @@ import { registerCommand } from '../commands.ts';
 import { nextNumber, type Db } from '../db.ts';
 import { check, ruleError } from '../errors.ts';
 import { can } from '../permissions.ts';
+import { applySaleEffects } from './operacao.ts';
 
-/** Formas aceitas hoje. P1 acrescenta (crédito/débito, fiado...) sem migration: a coluna é TEXT. */
-export const PAYMENT_METHODS = new Set(['dinheiro', 'cartao', 'pix']);
+/** Formas aceitas (P1: crédito, débito e fiado). A coluna é TEXT: novas formas não pedem migration. */
+export const PAYMENT_METHODS = new Set(['dinheiro', 'credito', 'debito', 'pix', 'fiado']);
 const MAX_CENTS = 100_000_000_00; // R$ 100 milhões
 const int = (v: unknown, min = 0, max = MAX_CENTS) => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max;
 
@@ -16,6 +17,8 @@ export interface SaleInput {
   items: { productId: string; ean: string | null; name: string; unitPrice: number; qty: number }[];
   discount: number;
   payments: { method: string; amount: number }[];
+  /** Obrigatório quando há pagamento em fiado: cliente cadastrado (id ou nome) e vencimento. */
+  fiado: { customerId: string; due: string } | null;
 }
 
 /** Total da linha: preço unitário (centavos) × quantidade (milésimos), arredondado. */
@@ -43,7 +46,10 @@ export function parseSale(v: unknown): SaleInput {
     return { method: p.method, amount: p.amount as number };
   });
   const customer = typeof d.customer === 'string' && d.customer.trim() ? d.customer.trim().slice(0, 120) : null;
-  return { customer, items, discount: (d.discount as number | undefined) ?? 0, payments };
+  const f = d.fiado as Record<string, unknown> | null | undefined;
+  check(f == null || (typeof f.customerId === 'string' && typeof f.due === 'string'), 'Fiado inválido');
+  const fiado = f ? { customerId: f.customerId as string, due: f.due as string } : null;
+  return { customer, items, discount: (d.discount as number | undefined) ?? 0, payments, fiado };
 }
 
 export function saleTotals(s: SaleInput) {
@@ -60,6 +66,8 @@ export interface SaleSummary {
   total: number;
   change: number;
   createdAt: number;
+  /** Itens vendidos sem saldo suficiente (a venda não é bloqueada). */
+  shortages: { sku: string; qty: number }[];
 }
 
 registerCommand<SaleInput, SaleSummary>({
@@ -90,7 +98,16 @@ registerCommand<SaleInput, SaleSummary>({
     s.items.forEach((i, n) => item.run(id, n + 1, i.productId, i.ean, i.name, i.unitPrice, i.qty, lineTotal(i.unitPrice, i.qty)));
     const pay = db.prepare('INSERT INTO sale_payments(sale_id,line,method,amount) VALUES(?,?,?,?)');
     s.payments.forEach((p, n) => pay.run(id, n + 1, p.method, p.amount));
-    return { id, number, total: t.total, change: t.change, createdAt: now };
+    // P1: lança no turno do operador (dinheiro líquido do troco), cria o fiado e baixa o estoque.
+    let changeLeft = t.change;
+    const applied = s.payments.map((p) => {
+      if (p.method !== 'dinheiro' || !changeLeft) return p as { method: 'dinheiro' | 'credito' | 'debito' | 'pix' | 'fiado'; amount: number };
+      const take = Math.min(changeLeft, p.amount);
+      changeLeft -= take;
+      return { method: 'dinheiro' as const, amount: p.amount - take };
+    });
+    const { shortages } = applySaleEffects({ db, user, now }, { saleId: id, payments: applied, items: s.items, fiado: s.fiado });
+    return { id, number, total: t.total, change: t.change, createdAt: now, shortages };
   },
   entity: (_s, r) => 'venda:' + r.number,
   auditDetail: (s, r) => ({ total: r.total, discount: s.discount, items: s.items.length, methods: s.payments.map((p) => p.method) }),
