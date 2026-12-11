@@ -12,7 +12,8 @@ import type { BankState } from '../financeiro/ofx.ts';
 import { newCtx } from './store.ts';
 import { Empty } from './ui.tsx';
 
-export type Mutate = (fn: (s: BankState) => void, ok?: string | (() => string)) => boolean;
+/** Executa uma regra: no servidor (comando) quando logado, senão localmente no navegador. */
+export type Mutate = <R>(local: (s: BankState) => R, remote: { action: string; data: unknown }, ok?: string | ((r: R) => string)) => Promise<R | null>;
 
 const COLUMNS: AccountStatus[] = ['vencida', 'a_vencer', 'parcial', 'liquidada'];
 const categoryLabel = (kind: AccountKind, id: string) => CATEGORIES[kind].find((c) => c.id === id)?.label ?? id;
@@ -104,11 +105,13 @@ function NovaConta({ today, onClose, mutate }: { today: string; onClose: () => v
   const [requestId] = useState(() => crypto.randomUUID());
   const cents = parseBRL(amount);
 
-  function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!cents) return;
-    const ok = mutate(
-      (s) => createAccount(s, { kind, category, name, party, amount: cents, due, installments, splitTotal: split, requestId }, newCtx()),
+    const data = { kind, category, name, party, amount: cents, due, installments, splitTotal: split, requestId };
+    const ok = await mutate(
+      (s) => createAccount(s, data, newCtx()),
+      { action: 'finance.accountCreate', data },
       installments > 1 ? installments + ' parcelas lançadas' : 'Conta lançada',
     );
     if (ok) onClose();
@@ -159,10 +162,11 @@ function Baixa({ account, onClose, mutate }: { account: Account; onClose: () => 
   const cents = parseBRL(amount);
   const partial = cents != null && cents > 0 && cents < open;
 
-  function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!cents) return;
-    if (mutate((s) => settle(s, { id: account.id, amount: cents, method, settlementId }, newCtx()), partial ? 'Baixa parcial registrada' : 'Conta liquidada')) onClose();
+    const data = { id: account.id, amount: cents, method, settlementId };
+    if (await mutate((s) => settle(s, data, newCtx()), { action: 'finance.settle', data }, partial ? 'Baixa parcial registrada' : 'Conta liquidada')) onClose();
   }
 
   return (
@@ -197,7 +201,7 @@ function Cancelar({ account, onClose, mutate }: { account: Account; onClose: () 
       footer={
         <>
           <button className="btn" onClick={onClose}>Voltar</button>
-          <button className="btn danger" disabled={!reason.trim()} onClick={() => mutate((s) => cancelAccount(s, { id: account.id, reason }), 'Conta cancelada') && onClose()}>
+          <button className="btn danger" disabled={!reason.trim()} onClick={async () => (await mutate((s) => cancelAccount(s, { id: account.id, reason }), { action: 'finance.cancel', data: { id: account.id, reason } }, 'Conta cancelada')) && onClose()}>
             Cancelar conta
           </button>
         </>
@@ -227,7 +231,7 @@ function Recorrencias({ state, today, onClose, mutate }: { state: BankState; tod
                 <td>{r.name}<small className="muted"> · {r.kind === 'pagar' ? 'a pagar' : 'a receber'}</small></td>
                 <td>{r.start.slice(8)}</td>
                 <td className="num">{formatBRL(r.amount)}</td>
-                <td><input type="checkbox" aria-label={'Ativa: ' + r.name} checked={r.active} onChange={(e) => mutate((s) => setRuleActive(s, r.id, e.target.checked))} /></td>
+                <td><input type="checkbox" aria-label={'Ativa: ' + r.name} checked={r.active} onChange={(e) => mutate((s) => setRuleActive(s, r.id, e.target.checked), { action: 'finance.ruleActive', data: { id: r.id, active: e.target.checked } })} /></td>
               </tr>
             ))}
           </tbody>
@@ -237,10 +241,11 @@ function Recorrencias({ state, today, onClose, mutate }: { state: BankState; tod
       )}
       <form
         className="form inline-form"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
           if (!cents) return;
-          if (mutate((s) => saveRule(s, { id: crypto.randomUUID(), name, kind: 'pagar', category, party: '', amount: cents, start, competence: start, costCenter: '' }), 'Recorrência criada')) {
+          const data = { id: crypto.randomUUID(), name, kind: 'pagar' as const, category, party: '', amount: cents, start, competence: start, costCenter: '' };
+          if (await mutate((s) => saveRule(s, data), { action: 'finance.ruleSave', data }, 'Recorrência criada')) {
             setName('');
             setAmount('');
           }
@@ -262,10 +267,11 @@ function Recorrencias({ state, today, onClose, mutate }: { state: BankState; tod
           className="btn primary"
           disabled={!state.rules.some((r) => r.active)}
           onClick={() => {
-            let n = 0;
-            mutate(
-              (s) => { n = generateRecurrences(s, addMonths(today, 1), today, newCtx()); },
-              () => (n ? n + ' contas geradas até ' + formatDateBR(addMonths(today, 1)) : 'Tudo em dia: nada novo a gerar'),
+            const until = addMonths(today, 1);
+            void mutate(
+              (s) => ({ generated: generateRecurrences(s, until, today, newCtx()) }),
+              { action: 'finance.recurrenceGenerate', data: { until } },
+              (r) => (r.generated ? r.generated + ' contas geradas até ' + formatDateBR(until) : 'Tudo em dia: nada novo a gerar'),
             );
           }}
         >

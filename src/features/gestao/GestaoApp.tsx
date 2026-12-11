@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './gestao.css';
 import { ArrowLeft, BadgeCheck, ChartNoAxesColumn, FileText, HelpCircle, Landmark, LayoutDashboard, ShoppingBasket, Wallet } from 'lucide-react';
-import { RuleError } from '../financeiro/erros.ts';
+import { api, command } from '../../api/client.ts';
+import { useSession } from '../../auth/AuthGate.tsx';
 import { buildDre } from '../financeiro/dre.ts';
 import type { BankState } from '../financeiro/ofx.ts';
 import { Onboarding } from '../onboarding/Onboarding.tsx';
@@ -12,6 +13,8 @@ import { Licenca } from './Licenca.tsx';
 import { Painel } from './Painel.tsx';
 import { PeriodPicker, presetPeriod, type Preset } from './Periodo.tsx';
 import { DreView, Relatorios } from './Relatorios.tsx';
+import { previousPeriod } from '../relatorios/analise.ts';
+import type { SaleRecord } from '../relatorios/tipos.ts';
 import { isDemo, loadFinance, loadProgress, loadSales, saveFinance, saveProgress, today as getToday } from './store.ts';
 
 const TABS = [
@@ -32,11 +35,14 @@ function tabFromHash(): Tab {
 }
 
 export default function GestaoApp() {
+  const session = useSession();
+  const online = session.online;
+  const perms = new Set(session.user?.effectivePermissions ?? []);
   const today = useMemo(getToday, []);
   const [tab, setTab] = useState<Tab>(tabFromHash);
   const [state, setState] = useState<BankState>(loadFinance);
   const stateRef = useRef(state);
-  const [sales] = useState(loadSales);
+  const [sales, setSales] = useState<SaleRecord[]>(loadSales);
   const [preset, setPreset] = useState<Preset>('mes');
   const [period, setPeriod] = useState(() => presetPeriod('mes', today));
   const [progress, setProgress] = useState(() => loadProgress(USER));
@@ -57,26 +63,54 @@ export default function GestaoApp() {
     if (tab === 'dre' && !progress.visitedDre) setProgress((p) => ({ ...p, visitedDre: true }));
   }, [tab, progress.visitedDre]);
 
+  // Com o servidor local: contas e vendas vêm do SQLite.
+  const reloadFinance = useCallback(async () => {
+    const s = await api.get<BankState>('/api/financeiro');
+    stateRef.current = s;
+    setState(s);
+  }, []);
+  useEffect(() => {
+    if (online && perms.has('finance')) reloadFinance().catch((e) => setToast({ msg: e.message, error: true }));
+  }, [online]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!online || !perms.has('reports')) return;
+    const from = previousPeriod(period).from;
+    api
+      .get<{ sales: SaleRecord[] }>(`/api/relatorios/registros?de=${from}&ate=${period.to}`)
+      .then((r) => setSales(r.sales))
+      .catch((e) => setToast({ msg: e.message, error: true }));
+  }, [online, period]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const go = useCallback((t: string) => {
     location.hash = '#/gestao/' + t;
   }, []);
   const notify = useCallback((msg: string, error = false) => setToast({ msg, error }), []);
 
-  /** Aplica um comando numa cópia do estado; erro de regra vira aviso e não altera nada. */
-  const mutate: Mutate = useCallback((fn, ok) => {
-    const draft = structuredClone(stateRef.current);
-    try {
-      fn(draft);
-    } catch (e) {
-      setToast({ msg: e instanceof RuleError || e instanceof Error ? e.message : 'Operação não concluída', error: true });
-      return false;
-    }
-    stateRef.current = draft;
-    setState(draft);
-    saveFinance(draft);
-    if (ok) setToast({ msg: typeof ok === 'function' ? ok() : ok });
-    return true;
-  }, []);
+  /** Online: comando no servidor e recarga. Offline: regra numa cópia do estado local.
+   *  Erro de regra vira aviso e não altera nada. */
+  const mutate: Mutate = useCallback(
+    async (local, remote, ok) => {
+      let result;
+      try {
+        if (online) {
+          result = await command<any>(remote.action, remote.data);
+          await reloadFinance();
+        } else {
+          const draft = structuredClone(stateRef.current);
+          result = local(draft);
+          stateRef.current = draft;
+          setState(draft);
+          saveFinance(draft);
+        }
+      } catch (e) {
+        setToast({ msg: e instanceof Error ? e.message : 'Operação não concluída', error: true });
+        return null;
+      }
+      if (ok) setToast({ msg: typeof ok === 'function' ? ok(result) : ok });
+      return result ?? true;
+    },
+    [online, reloadFinance],
+  );
 
   const dre = useMemo(() => buildDre({ sales, accounts: state.accounts, period }), [sales, state.accounts, period]);
   const facts = {
@@ -138,6 +172,9 @@ export default function GestaoApp() {
           <Onboarding facts={facts} onGo={go} onDismiss={() => setProgress((p) => ({ ...p, dismissed: true }))} />
         )}
 
+        {online && ((['contas', 'conciliacao'].includes(tab) && !perms.has('finance')) || (['painel', 'dre', 'relatorios'].includes(tab) && !perms.has('reports'))) ? (
+          <p className="hint warn">Seu perfil não tem acesso a esta área. Peça ao administrador a permissão de {['contas', 'conciliacao'].includes(tab) ? 'financeiro' : 'relatórios'}.</p>
+        ) : null}
         {tab === 'painel' && <Painel sales={sales} accounts={state.accounts} period={period} today={today} go={go} />}
         {tab === 'contas' && <Contas state={state} today={today} mutate={mutate} />}
         {tab === 'conciliacao' && <Conciliacao state={state} mutate={mutate} />}

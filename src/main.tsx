@@ -1,6 +1,7 @@
 import { lazy, StrictMode, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
+import { AuthGate } from './auth/AuthGate.tsx';
 import './styles.css';
 
 // A Gestão (P2) carrega sob demanda para não pesar na abertura do caixa.
@@ -24,6 +25,8 @@ function Root() {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Root />
+    <AuthGate>
+      <Root />
+    </AuthGate>
   </StrictMode>,
 );

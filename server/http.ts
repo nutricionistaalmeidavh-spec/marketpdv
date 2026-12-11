@@ -2,7 +2,8 @@
 // rede (P3) vai ganhar um listener próprio com HTTPS e pareamento.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { schemaVersion, type Db } from './db.ts';
+import { getSetting, openDb, schemaVersion, type Db } from './db.ts';
+import { autoBackup, backupDirOf, createBackup, inspectBackup, listBackups, restoreBackup, retentionOf } from './backup.ts';
 import { AppError } from './errors.ts';
 import { audit, searchAudit } from './audit.ts';
 import { can, type Permission } from './permissions.ts';
@@ -76,13 +77,19 @@ const cookieToken = (req: IncomingMessage) =>
 
 export interface LocalServerOptions {
   db: Db;
+  /** Arquivo do banco e pasta de dados: habilitam backup e restauração. */
+  dbPath?: string;
+  dataDir?: string;
+  /** Intervalo da checagem de backup automático (0 desliga). Padrão: 1 h. */
+  autoBackupEveryMs?: number;
   port?: number;
   /** Para testes: relógio controlado. */
   now?: () => number;
 }
 
 export function createLocalServer(opts: LocalServerOptions): Server {
-  const { db } = opts;
+  // `db` muda depois de uma restauração: rotas e comandos sempre leem a variável atual.
+  let db = opts.db;
   const now = opts.now ?? Date.now;
   const loginLimiter = new RateLimiter(10, 60_000);
   const approvalLimiter = new RateLimiter(10, 60_000);
@@ -249,6 +256,83 @@ export function createLocalServer(opts: LocalServerOptions): Server {
       });
     },
   });
+
+  if (opts.dataDir && opts.dbPath) {
+    const dir = backupDirOf(opts.dataDir);
+    const dbPath = opts.dbPath;
+    const runAuto = () => {
+      try {
+        const r = autoBackup(db, dir, now());
+        if (r.created) audit(db, { action: 'backup.auto', entity: r.created.name, detail: { removed: r.removed.length }, at: now() });
+      } catch (e) {
+        console.error('[marketpdv] backup automático falhou', e);
+      }
+    };
+    const every = opts.autoBackupEveryMs ?? 3600_000;
+    if (every > 0) {
+      setImmediate(runAuto);
+      const timer = setInterval(runAuto, every);
+      timer.unref();
+      server.on('close', () => clearInterval(timer));
+    }
+
+    add({
+      method: 'GET',
+      path: '/api/backups',
+      permission: 'backup',
+      handler: () => ({
+        backups: listBackups(dir),
+        auto: getSetting<boolean>(db, 'backup.auto', true) !== false,
+        retention: retentionOf(db),
+      }),
+    });
+
+    add({
+      method: 'POST',
+      path: '/api/backups',
+      permission: 'backup',
+      handler: ({ user }) => {
+        const m = createBackup(db, dir, 'manual', now());
+        audit(db, { action: 'backup.create', userId: user!.id, userName: user!.name, entity: m.name, at: now() });
+        return { backup: m };
+      },
+    });
+
+    add({
+      method: 'POST',
+      path: '/api/backups/preview',
+      permission: 'backup',
+      handler: ({ body }) => ({ preview: inspectBackup(dir, field(body, 'name')) }),
+    });
+
+    add({
+      method: 'POST',
+      path: '/api/backups/restore',
+      permission: 'backup',
+      handler: (ctx) => {
+        if (field(ctx.body, 'confirm') !== 'RESTAURAR') throw new AppError(400, 'Digite RESTAURAR para confirmar');
+        const who = ctx.user!;
+        let out: ReturnType<typeof restoreBackup>;
+        try {
+          out = restoreBackup({ db, dbPath, dir, name: field(ctx.body, 'name'), now: now() });
+        } catch (e) {
+          if (!db.isOpen) db = openDb(dbPath);
+          throw e;
+        }
+        db = out.db;
+        audit(db, {
+          action: 'backup.restore',
+          userId: who.id,
+          userName: who.name,
+          entity: out.preview.manifest.name,
+          detail: { previous: out.previous.name },
+          at: now(),
+        });
+        ctx.res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+        return { restored: out.preview, previous: out.previous };
+      },
+    });
+  }
 
   return server;
 }

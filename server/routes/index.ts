@@ -1,2 +1,3 @@
 // Carrega os módulos de rotas de leitura (cada um chama registerRoute ao ser importado).
+import './sales.ts';
 import './financeiro.ts';

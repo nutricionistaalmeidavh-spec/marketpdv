@@ -20,13 +20,13 @@ Convenções:
 | [x] | Tela de caixa: categorias, EAN, busca, carrinho, desconto, pagamento com troco, suspender, cancelar, último cupom, atalhos F1–F11 | (novo) |
 | [x] | Regras de venda em centavos com testes; fluxo Playwright com capturas | (novo) |
 | [x] | Casca Electron endurecida (contextIsolation, sandbox, preload com allowlist) | `desktop/main.cjs` |
-| [ ] | Servidor local (`node:http`) em 127.0.0.1 com API de comandos idempotentes (`commandId`) | `server/index.js`, `server/service.js` |
-| [ ] | SQLite com migrations aditivas, índices e checagem de integridade; venda gravada como transação imutável; numeração persistida | `server/store.js`, `server/sqlite-integrity.js` |
-| [ ] | Primeiro acesso seguro (sem senha padrão, só localhost, senha 12+), login individual, sessão com expiração | `server/auth.js` |
-| [ ] | Perfis e permissões por ação validadas no servidor (administrador, gerente, caixa) | `src/permissions.js` |
-| [ ] | Auditoria de comandos por usuário, com busca e paginação | `server/auth.js`, `server/index.js` |
-| [ ] | Chave de recuperação local de uso único | `server/auth.js`, `server/commercial.js` |
-| [ ] | Backup manual e automático com checksum, antes de cada atualização; restauração com prévia e cópia da base anterior | `server/backup.js`, `server/auto-backup.js` |
+| [x] | Servidor local (`node:http`) em 127.0.0.1 com API de comandos idempotentes (`commandId`) | `server/index.js`, `server/service.js` |
+| [x] | SQLite com migrations aditivas, índices e checagem de integridade; venda gravada como transação imutável; numeração persistida | `server/store.js`, `server/sqlite-integrity.js` |
+| [x] | Primeiro acesso seguro (sem senha padrão, só localhost, senha 12+), login individual, sessão com expiração | `server/auth.js` |
+| [x] | Perfis e permissões por ação validadas no servidor (administrador, gerente, caixa) | `src/permissions.js` |
+| [x] | Auditoria de comandos por usuário, com busca e paginação | `server/auth.js`, `server/index.js` |
+| [x] | Chave de recuperação local de uso único | `server/auth.js`, `server/commercial.js` |
+| [x] | Backup manual e automático com checksum, antes de cada atualização; restauração com prévia e cópia da base anterior | `server/backup.js`, `server/auto-backup.js` |
 | [ ] | CI: typecheck, testes, build e Playwright com capturas | `.github/workflows` |
 
 ## P1: Operação do mercado

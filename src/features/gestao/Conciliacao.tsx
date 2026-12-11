@@ -20,15 +20,16 @@ export function Conciliacao({ state, mutate }: { state: BankState; mutate: Mutat
 
   async function onFile(file: File | undefined) {
     if (!file) return;
-    if (file.size > 2_000_000) return mutate(() => { throw new Error('Arquivo maior que 2 MB'); });
+    if (file.size > 2_000_000) return void mutate(() => { throw new Error('Arquivo maior que 2 MB'); }, { action: 'finance.ofxImport', data: null });
     const buf = await file.arrayBuffer();
     // Bancos brasileiros ainda exportam OFX 1.x em Windows-1252; UTF-8 quando o arquivo declara.
     const head = new TextDecoder('latin1').decode(buf.slice(0, 400));
     const raw = new TextDecoder(/CHARSET:\s*(UTF-?8)|encoding="utf-8"/i.test(head) ? 'utf-8' : 'windows-1252').decode(buf);
-    let res = { imported: 0, skipped: 0 };
-    mutate(
-      (s) => { res = importOfx(s, { bankId: bank.id, raw }, newCtx()); },
-      () => res.imported + ' lançamentos importados' + (res.skipped ? ', ' + res.skipped + ' já existiam' : ''),
+    const data = { bankId: bank.id, raw };
+    await mutate(
+      (s) => importOfx(s, data, newCtx()),
+      { action: 'finance.ofxImport', data },
+      (r) => r.imported + ' lançamentos importados' + (r.skipped ? ', ' + r.skipped + ' já existiam' : ''),
     );
     if (fileRef.current) fileRef.current.value = '';
   }
@@ -109,13 +110,13 @@ function Pendente({ state, entryId, mutate }: { state: BankState; entryId: strin
         </select>
       </td>
       <td className="row-actions">
-        <button className="btn small primary" disabled={!choice} onClick={() => mutate((s) => reconcile(s, { entryId, accountId: choice }, newCtx()), 'Conciliado')}>Conciliar</button>
+        <button className="btn small primary" disabled={!choice} onClick={() => mutate((s) => reconcile(s, { entryId, accountId: choice }, newCtx()), { action: 'finance.reconcile', data: { entryId, accountId: choice } }, 'Conciliado')}>Conciliar</button>
         {ignoring ? (
           <form
             className="ignore-form"
             onSubmit={(ev) => {
               ev.preventDefault();
-              mutate((s) => ignoreEntry(s, { entryId, note }), 'Lançamento marcado como sem conta');
+              void mutate((s) => ignoreEntry(s, { entryId, note }), { action: 'finance.ignoreEntry', data: { entryId, note } }, 'Lançamento marcado como sem conta');
             }}
           >
             <input autoFocus aria-label="Motivo" value={note} onChange={(ev) => setNote(ev.target.value)} maxLength={250} />
@@ -140,10 +141,12 @@ function NovoBanco({ mutate, onCreated }: { mutate: Mutate; onCreated: (id: stri
       Cadastre a conta bancária da loja para importar extratos e acompanhar o saldo real.
       <form
         className="form inline-form center"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault();
           const id = crypto.randomUUID();
-          if (cents != null && mutate((s) => saveBank(s, { id, name, opening: cents }), 'Conta bancária cadastrada')) onCreated(id);
+          if (cents == null) return;
+          const data = { id, name, opening: cents };
+          if (await mutate((s) => saveBank(s, data), { action: 'finance.bankSave', data }, 'Conta bancária cadastrada')) onCreated(id);
         }}
       >
         <label className="f">Nome<input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} /></label>

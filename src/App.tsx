@@ -14,9 +14,11 @@ import { filterProducts, findByEan, type SortKey } from './domain/search.ts';
 import type { CategoryId, PaymentMethod, Sale } from './domain/types.ts';
 import { CategoryIcon, ProductArt } from './components/ProductArt.tsx';
 import { Modal } from './components/Modal.tsx';
+import { useSession } from './auth/AuthGate.tsx';
+import { ApiError, command, newCommandId } from './api/client.ts';
 
 const STORAGE_KEY = 'marketpdv:caixa:v1';
-const OPERATOR = 'João Silva';
+const OPERATOR_LOCAL = 'João Silva';
 const REGISTER = 'Caixa 01';
 const CUSTOMERS_DEFAULT = ['Consumidor final', 'Maria Oliveira', 'Carlos Pereira'];
 
@@ -70,7 +72,11 @@ declare global {
 }
 
 export default function App() {
+  const session = useSession();
+  const OPERATOR = session.user?.name ?? OPERATOR_LOCAL;
   const [state, setState] = useState<Persisted>(loadState);
+  // Um commandId por venda em pagamento: repetir após falha de rede não duplica a venda.
+  const saleCommandId = useRef<{ number: number; id: string } | null>(null);
   const { sale, suspended, lastReceipt, customers } = state;
 
   const [category, setCategory] = useState<CategoryId | 'todos'>('todos');
@@ -204,9 +210,50 @@ export default function App() {
     setToast('Venda cancelada');
   }
 
-  function finalize(received: Cents) {
+  /** Grava a venda no servidor local (quando há sessão). Devolve o número oficial ou null se falhou. */
+  async function recordSale(received: Cents, approval?: { username: string; password: string }): Promise<number | null> {
+    if (saleCommandId.current?.number !== sale.number) saleCommandId.current = { number: sale.number, id: newCommandId() };
+    const items = sale.lines.flatMap((l) => {
+      const p = CATALOG_BY_ID.get(l.productId);
+      return p ? [{ productId: p.id, ean: p.ean, name: `${p.name} ${p.detail}`.trim(), unitPrice: p.price, qty: l.qty * 1000 }] : [];
+    });
+    try {
+      const r = await command<{ number: number }>(
+        'sale.finalize',
+        {
+          customer: sale.customer,
+          items,
+          discount: totals.discount,
+          payments: [{ method, amount: received }],
+          ...(approval ? { approval } : {}),
+        },
+        saleCommandId.current.id,
+      );
+      return r.number;
+    } catch (e) {
+      if (e instanceof ApiError && e.needsApproval && !approval) {
+        const a = await session.requestApproval(e.message);
+        if (a) {
+          // Com aprovação o conteúdo muda: precisa de um commandId novo.
+          saleCommandId.current = { number: sale.number, id: newCommandId() };
+          return recordSale(received, a);
+        }
+        return null;
+      }
+      setToast(e instanceof Error ? e.message : 'Não foi possível gravar a venda');
+      return null;
+    }
+  }
+
+  async function finalize(received: Cents): Promise<boolean> {
+    let number = sale.number;
+    if (session.online) {
+      const official = await recordSale(received);
+      if (official === null) return false;
+      number = official;
+    }
     const r: Receipt = {
-      sale,
+      sale: { ...sale, number },
       method,
       subtotal: totals.subtotal,
       discount: totals.discount,
@@ -215,14 +262,16 @@ export default function App() {
       change: method === 'dinheiro' ? received - totals.total : 0,
       at: new Date().toISOString(),
     };
-    setState((st) => startNextSale(st, { lastReceipt: r }));
+    saleCommandId.current = null;
+    setState((st) => startNextSale(session.online ? { ...st, nextNumber: number + 1 } : st, { lastReceipt: r }));
     resetDiscountInputs();
     setMethod('dinheiro');
     setModal(null);
     setToast(
-      `Venda ${saleNo(sale.number)} finalizada` +
+      `Venda ${saleNo(number)} finalizada` +
         (r.change > 0 ? `. Troco: ${formatBRL(r.change)}` : ''),
     );
+    return true;
   }
 
   // Atalhos de teclado do caixa.
@@ -276,10 +325,17 @@ export default function App() {
           <button className="icon-btn" aria-label="Notificações" onClick={() => setToast('Nenhuma notificação nova')}>
             <Bell size={18} />
           </button>
-          <div className="operator" title={`Operador: ${OPERATOR}`}>
+          <div
+            className="operator"
+            role={session.online ? 'button' : undefined}
+            tabIndex={session.online ? 0 : undefined}
+            title={session.online ? `Operador: ${OPERATOR}. Clique para sair` : `Operador: ${OPERATOR}`}
+            onClick={session.online ? session.logout : undefined}
+            onKeyDown={session.online ? (e) => e.key === 'Enter' && session.logout() : undefined}
+          >
             <span className="avatar"><User size={16} /></span>
             <div>
-              <strong>Operador</strong>
+              <strong>{session.online ? OPERATOR : 'Operador'}</strong>
               <small>{REGISTER}</small>
             </div>
             <ChevronDown size={14} />
@@ -609,7 +665,7 @@ function PaymentDialog(props: {
   method: PaymentMethod;
   onMethod: (m: PaymentMethod) => void;
   onClose: () => void;
-  onConfirm: (received: Cents) => void;
+  onConfirm: (received: Cents) => void | Promise<boolean>;
 }) {
   const { total, method } = props;
   const [receivedText, setReceivedText] = useState('');
@@ -621,7 +677,9 @@ function PaymentDialog(props: {
   function confirm() {
     if (!canConfirm || received === null) return;
     setBusy(true); // evita clique duplo
-    props.onConfirm(received);
+    void Promise.resolve(props.onConfirm(received)).then((ok) => {
+      if (ok === false) setBusy(false);
+    });
   }
 
   return (

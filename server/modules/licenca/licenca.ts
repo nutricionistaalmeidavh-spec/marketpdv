@@ -178,7 +178,6 @@ export function createLicense(opts: LicenseOptions) {
         headers: data ? { 'content-type': 'application/json' } : {},
         body: data ? JSON.stringify(data) : undefined,
         redirect: 'error',
-        cache: 'no-store',
         signal: AbortSignal.timeout(12_000),
       });
     } catch {

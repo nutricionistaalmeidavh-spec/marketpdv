@@ -93,3 +93,15 @@ registerRoute({
     }
   },
 });
+
+// Vendas no formato dos relatórios, para as telas de Gestão calcularem painel e comparativos.
+registerRoute({
+  method: 'GET',
+  path: '/api/relatorios/registros',
+  permission: 'reports',
+  handler: ({ db, url }) => {
+    const p = periodOf(url);
+    check(Date.parse(p.to) - Date.parse(p.from) <= 400 * DAY, 'Período máximo de 400 dias');
+    return { sales: loadSales(db, ...windowOf(p)) };
+  },
+});

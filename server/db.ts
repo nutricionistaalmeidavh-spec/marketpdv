@@ -70,14 +70,31 @@ export function schemaVersion(db: Db): number {
   return row?.v ?? 0;
 }
 
+/** Versões ainda não aplicadas (banco novo: todas). */
+export function pendingMigrations(db: Db, migrations: readonly Migration[] = MIGRATIONS): number[] {
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
+  const applied = new Set(
+    exists ? (db.prepare('SELECT version FROM schema_migrations').all() as { version: number }[]).map((r) => r.version) : [],
+  );
+  return migrations.map((m) => m.version).filter((v) => !applied.has(v));
+}
+
+export interface OpenOptions {
+  /** Chamado antes de aplicar migrations num banco que já tem dados (backup antes da atualização). */
+  beforeMigrate?: (db: Db, pending: number[]) => void;
+}
+
 /** Abre (ou cria) o banco, confere integridade e aplica as migrations pendentes. */
-export function openDb(path: string): Db {
+export function openDb(path: string, opts: OpenOptions = {}): Db {
   const db = new DatabaseSync(path);
   try {
     db.exec('PRAGMA busy_timeout=5000');
     if (path !== ':memory:') db.exec('PRAGMA journal_mode=WAL');
     db.exec('PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF');
     checkIntegrity(db);
+    const pending = pendingMigrations(db);
+    const hasData = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
+    if (pending.length && hasData) opts.beforeMigrate?.(db, pending);
     migrate(db);
     return db;
   } catch (e) {

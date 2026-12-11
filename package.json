@@ -14,7 +14,8 @@
     "desktop": "vite build && electron .",
     "screenshot": "node e2e/screenshot.mjs",
     "server": "node --disable-warning=ExperimentalWarning server/main.ts",
-    "screenshot:gestao": "node e2e/gestao.mjs"
+    "screenshot:gestao": "node e2e/gestao.mjs",
+    "e2e:auth": "node e2e/auth-flow.mjs"
   },
   "engines": {
     "node": ">=22"

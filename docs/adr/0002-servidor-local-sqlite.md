@@ -37,3 +37,11 @@ A tela continua em React; regras que gravam dados passam a viver num servidor lo
 - Sessão por cookie `HttpOnly; SameSite=Strict`, 12 h, só o hash do token no banco; troca de senha, perfil ou desativação derruba as sessões.
 - Login e aprovação limitados a 10 tentativas por minuto.
 - Auditoria imutável por gatilho; campos com senha, token ou código são omitidos.
+
+## Venda, backup e login (P0, parte 2)
+
+- Migration `0002_vendas`: `sales`, `sale_items`, `sale_payments` e `sale_cancellations`, imutáveis por gatilho. Cancelar é inserir em `sale_cancellations`. Número da venda vem de `nextNumber(db, 'sale')` dentro da transação: falha não consome número.
+- Comandos `sale.finalize` (desconto sem permissão `discount` pede aprovação) e `sale.cancel` (permissão `cancel`, motivo obrigatório). Formas aceitas em `PAYMENT_METHODS` (`server/commands/sales.ts`); a coluna não tem CHECK, então P1 acrescenta formas sem migration.
+- Backup (`server/backup.ts`): cópia `VACUUM INTO` conferida com `quick_check`, manifesto `.json` com SHA-256. Tipos: `manual`, `auto` (um por dia, retenção `backup.retention`, 7–90, padrão 14), `pre-update` (antes de aplicar migrations num banco existente) e `pre-restore`. Restaurar confere checksum e integridade, mostra a prévia, guarda a base atual e derruba as sessões. Rotas `/api/backups*`, só administrador.
+- Tela: `src/auth/AuthGate.tsx` (primeiro acesso, login, recuperação, diálogo de aprovação; `useSession()`), `src/api/client.ts` (`command()` com `commandId`). Sem servidor local a tela de caixa abre em modo local, como antes. `npm run e2e:auth` testa o fluxo com o servidor.
+- Pendente: importar um backup de pendrive (o Electron vai copiar o arquivo para a pasta `backups/`), tela de administração de usuários e backups, e Playwright no CI.
