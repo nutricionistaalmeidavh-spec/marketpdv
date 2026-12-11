@@ -6,7 +6,7 @@ import { addDays, localDate } from '../shared/rules.ts';
 import { METHOD_LABEL, type PayMethod } from '../cash/shift.ts';
 import { checkout, remaining, type CheckoutResult, type PaymentRow } from './checkout.ts';
 import { PixQr } from './PixQr.tsx';
-import type { PaymentSettings } from '../cash/localStore.ts';
+import type { PaymentSettings } from './settings.ts';
 
 const ICON: Record<PayMethod, typeof Banknote> = { dinheiro: Banknote, credito: CreditCard, debito: CreditCard, pix: Diamond, fiado: NotebookPen };
 const ORDER: PayMethod[] = ['dinheiro', 'debito', 'credito', 'pix', 'fiado'];

@@ -16,17 +16,24 @@ import { CategoryIcon, ProductArt } from './components/ProductArt.tsx';
 import { Modal } from './components/Modal.tsx';
 import { useSession } from './auth/AuthGate.tsx';
 import { ApiError, command, newCommandId } from './api/client.ts';
+import { PaymentDialog } from './features/payments/PaymentDialog.tsx';
+import { loadPaymentSettings } from './features/payments/settings.ts';
+import type { CheckoutResult } from './features/payments/checkout.ts';
+import { METHOD_LABEL } from './features/cash/shift.ts';
+import { CashMoveDialog, CloseShiftDialog, OpenShiftDialog, useShift } from './features/cash/CashDialogs.tsx';
 
 const STORAGE_KEY = 'marketpdv:caixa:v1';
 const OPERATOR_LOCAL = 'João Silva';
 const REGISTER = 'Caixa 01';
 const CUSTOMERS_DEFAULT = ['Consumidor final', 'Maria Oliveira', 'Carlos Pereira'];
 
-const METHOD_LABEL: Record<PaymentMethod, string> = { dinheiro: 'Dinheiro', cartao: 'Cartão', pix: 'Pix' };
 
 interface Receipt {
   sale: Sale;
   method: PaymentMethod;
+  /** Pagamento misto (P1). Cupons antigos só têm `method`/`received`. */
+  payments?: { method: PaymentMethod; amount: number }[];
+  installments?: number;
   subtotal: Cents;
   discount: Cents;
   total: Cents;
@@ -63,7 +70,7 @@ function loadState(): Persisted {
 
 const saleNo = (n: number) => `Nº ${String(n).padStart(6, '0')}`;
 
-type ModalKind = null | 'pay' | 'cancel' | 'shortcuts' | 'receipt' | 'customer' | 'suspended';
+type ModalKind = null | 'pay' | 'cancel' | 'shortcuts' | 'receipt' | 'customer' | 'suspended' | 'cash-menu' | 'suprimento' | 'sangria' | 'close-shift';
 
 declare global {
   interface Window {
@@ -95,6 +102,10 @@ export default function App() {
     sale.discount.kind === 'percent' ? String(sale.discount.percent) : formatBRL(sale.discount.cents),
   );
   const [now, setNow] = useState(() => new Date());
+  const paymentSettings = useMemo(loadPaymentSettings, []);
+  const cash = useShift(session.online);
+  /** Com servidor local, vender exige turno aberto. */
+  const needsShift = session.online && cash.info !== null && cash.info.shift === null;
 
   const eanRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -174,6 +185,7 @@ export default function App() {
 
   function openPayment(m?: PaymentMethod) {
     if (m) setMethod(m);
+    if (needsShift) { setToast('Abra o caixa antes de vender'); return; }
     if (!hasItems) { setToast('Adicione itens antes de receber o pagamento'); return; }
     setModal('pay');
   }
@@ -211,7 +223,7 @@ export default function App() {
   }
 
   /** Grava a venda no servidor local (quando há sessão). Devolve o número oficial ou null se falhou. */
-  async function recordSale(received: Cents, approval?: { username: string; password: string }): Promise<number | null> {
+  async function recordSale(pay: CheckoutResult, approval?: { username: string; password: string }): Promise<number | null> {
     if (saleCommandId.current?.number !== sale.number) saleCommandId.current = { number: sale.number, id: newCommandId() };
     const items = sale.lines.flatMap((l) => {
       const p = CATALOG_BY_ID.get(l.productId);
@@ -224,7 +236,9 @@ export default function App() {
           customer: sale.customer,
           items,
           discount: totals.discount,
-          payments: [{ method, amount: received }],
+          // Dinheiro vai com o valor entregue (o servidor calcula o troco); cartão/Pix/fiado pelo valor base.
+          payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base })),
+          fiado: pay.fiado,
           ...(approval ? { approval } : {}),
         },
         saleCommandId.current.id,
@@ -236,7 +250,7 @@ export default function App() {
         if (a) {
           // Com aprovação o conteúdo muda: precisa de um commandId novo.
           saleCommandId.current = { number: sale.number, id: newCommandId() };
-          return recordSale(received, a);
+          return recordSale(pay, a);
         }
         return null;
       }
@@ -245,21 +259,24 @@ export default function App() {
     }
   }
 
-  async function finalize(received: Cents): Promise<boolean> {
+  async function finalize(pay: CheckoutResult): Promise<boolean> {
+    const received = pay.payments.reduce((n, p) => n + (p.method === 'dinheiro' ? pay.cashReceived : p.amount), 0);
     let number = sale.number;
     if (session.online) {
-      const official = await recordSale(received);
+      const official = await recordSale(pay);
       if (official === null) return false;
       number = official;
     }
     const r: Receipt = {
       sale: { ...sale, number },
-      method,
+      method: pay.payments[0]?.method ?? method,
+      payments: pay.payments.map((p) => ({ method: p.method, amount: p.amount })),
+      installments: pay.cardPlan?.installments,
       subtotal: totals.subtotal,
       discount: totals.discount,
       total: totals.total,
       received,
-      change: method === 'dinheiro' ? received - totals.total : 0,
+      change: pay.change,
       at: new Date().toISOString(),
     };
     saleCommandId.current = null;
@@ -267,6 +284,7 @@ export default function App() {
     resetDiscountInputs();
     setMethod('dinheiro');
     setModal(null);
+    void cash.refresh();
     setToast(
       `Venda ${saleNo(number)} finalizada` +
         (r.change > 0 ? `. Troco: ${formatBRL(r.change)}` : ''),
@@ -283,12 +301,13 @@ export default function App() {
         F2: () => searchRef.current?.focus(),
         F3: () => eanRef.current?.focus(),
         F5: () => openPayment('dinheiro'),
-        F6: () => openPayment('cartao'),
+        F6: () => openPayment('debito'),
         F7: () => openPayment('pix'),
         F8: suspendSale,
         F9: () => (hasItems ? setModal('cancel') : setToast('Não há venda para cancelar')),
         F10: () => openPayment(),
         F11: () => (lastReceipt ? setModal('receipt') : setToast('Nenhum cupom emitido ainda')),
+        F12: () => (session.online ? setModal('cash-menu') : setToast('Turno de caixa exige o servidor local')),
       };
       const fn = map[e.key];
       if (fn) { e.preventDefault(); fn(); }
@@ -550,7 +569,7 @@ export default function App() {
 
           <div className="pay-methods" role="group" aria-label="Forma de pagamento">
             <button className="pay" onClick={() => openPayment('dinheiro')}><Banknote size={24} /><b>Dinheiro</b><small>F5</small></button>
-            <button className="pay" onClick={() => openPayment('cartao')}><CreditCard size={24} /><b>Cartão</b><small>F6</small></button>
+            <button className="pay" onClick={() => openPayment('debito')}><CreditCard size={24} /><b>Cartão</b><small>F6</small></button>
             <button className="pay pix" onClick={() => openPayment('pix')}><Diamond size={24} /><b>Pix</b><small>F7</small></button>
           </div>
 
@@ -568,7 +587,7 @@ export default function App() {
 
       {/* ===== Rodapé ===== */}
       <footer className="statusbar">
-        <span className="status-ok"><i />{REGISTER} – Aberto</span>
+        <span className={needsShift ? 'status-off' : 'status-ok'}><i />{REGISTER} – {needsShift ? 'Fechado' : 'Aberto'}</span>
         <span><User size={14} />Operador: {OPERATOR}</span>
         <span><Calendar size={14} />{dateLabel}</span>
         <span><Clock size={14} />{timeLabel}</span>
@@ -576,6 +595,9 @@ export default function App() {
         <button className="link" onClick={() => (lastReceipt ? setModal('receipt') : setToast('Nenhum cupom emitido ainda'))}>
           <Printer size={14} />Imprimir último cupom (F11)
         </button>
+        {session.online && (
+          <button className="link" onClick={() => setModal('cash-menu')}><Wallet size={14} />Caixa (F12)</button>
+        )}
         <button className="link" onClick={() => setModal('shortcuts')}><Keyboard size={14} />Atalhos (F1)</button>
       </footer>
 
@@ -584,11 +606,31 @@ export default function App() {
       {modal === 'pay' && (
         <PaymentDialog
           total={totals.total}
-          method={method}
-          onMethod={setMethod}
+          initialMethod={method}
+          customer={sale.customer}
+          settings={paymentSettings}
           onClose={() => setModal(null)}
-          onConfirm={finalize}
+          onConfirm={(r) => void finalize(r)}
         />
+      )}
+      {needsShift && modal === null && (
+        <OpenShiftDialog operator={OPERATOR} onLogout={session.logout} onOpened={() => { void cash.refresh(); setToast('Caixa aberto. Boas vendas!'); }} />
+      )}
+      {modal === 'cash-menu' && cash.info?.shift && (
+        <Modal title="Caixa" onClose={() => setModal(null)}>
+          <p>Turno aberto às {new Date(cash.info.shift.openedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} com fundo de {formatBRL(cash.info.shift.opening)}.</p>
+          <div className="cash-menu">
+            <button className="btn" data-autofocus onClick={() => setModal('suprimento')}>Suprimento</button>
+            <button className="btn" onClick={() => setModal('sangria')}>Sangria</button>
+            <button className="btn danger" onClick={() => setModal('close-shift')}>Fechar caixa</button>
+          </div>
+        </Modal>
+      )}
+      {(modal === 'suprimento' || modal === 'sangria') && (
+        <CashMoveDialog kind={modal} onClose={() => setModal(null)} onDone={(msg) => { setModal(null); setToast(msg); void cash.refresh(); }} />
+      )}
+      {modal === 'close-shift' && cash.info?.shift && (
+        <CloseShiftDialog info={cash.info} onClose={() => setModal(null)} onClosed={() => { setModal(null); void cash.refresh(); }} />
       )}
       {modal === 'cancel' && (
         <Modal
@@ -660,73 +702,6 @@ export default function App() {
   );
 }
 
-function PaymentDialog(props: {
-  total: Cents;
-  method: PaymentMethod;
-  onMethod: (m: PaymentMethod) => void;
-  onClose: () => void;
-  onConfirm: (received: Cents) => void | Promise<boolean>;
-}) {
-  const { total, method } = props;
-  const [receivedText, setReceivedText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const received = method === 'dinheiro' ? parseBRL(receivedText) : total;
-  const troco = received === null ? null : change(total, received);
-  const canConfirm = !busy && (method !== 'dinheiro' || (received !== null && troco !== null));
-
-  function confirm() {
-    if (!canConfirm || received === null) return;
-    setBusy(true); // evita clique duplo
-    void Promise.resolve(props.onConfirm(received)).then((ok) => {
-      if (ok === false) setBusy(false);
-    });
-  }
-
-  return (
-    <Modal
-      title="Receber pagamento"
-      onClose={props.onClose}
-      footer={<>
-        <button className="btn" onClick={props.onClose}>Voltar</button>
-        <button className="btn primary" disabled={!canConfirm} onClick={confirm}>
-          <Check size={16} />{method === 'dinheiro' ? 'Confirmar e finalizar' : 'Pagamento recebido'}
-        </button>
-      </>}
-    >
-      <div className="pay-total"><span>Total a pagar</span><strong>{formatBRL(total)}</strong></div>
-      <div className="segmented wide" role="radiogroup" aria-label="Forma de pagamento">
-        {(['dinheiro', 'cartao', 'pix'] as PaymentMethod[]).map((m) => (
-          <button key={m} role="radio" aria-checked={method === m} className={method === m ? 'on' : ''} onClick={() => props.onMethod(m)}>
-            {METHOD_LABEL[m]}
-          </button>
-        ))}
-      </div>
-      {method === 'dinheiro' ? (
-        <form onSubmit={(e) => { e.preventDefault(); confirm(); }}>
-          <label className="label" htmlFor="recebido">Valor recebido</label>
-          <div className="input big">
-            <Banknote size={18} />
-            <input id="recebido" data-autofocus inputMode="decimal" placeholder={formatBRL(total)} value={receivedText} onChange={(e) => setReceivedText(e.target.value)} />
-          </div>
-          <div className="quick-cash">
-            {[total, 2000, 5000, 10000].filter((v, i, a) => v >= total && a.indexOf(v) === i).map((v) => (
-              <button type="button" key={v} className="btn small" onClick={() => setReceivedText(formatBRL(v))}>{formatBRL(v)}</button>
-            ))}
-          </div>
-          <p className={`troco ${troco === null && receivedText ? 'bad' : ''}`}>
-            {received === null ? 'Valor inválido' : troco === null ? (receivedText ? `Faltam ${formatBRL(total - received)}` : 'Informe o valor recebido') : <>Troco: <b>{formatBRL(troco)}</b></>}
-          </p>
-        </form>
-      ) : (
-        <p className="hint">
-          {method === 'cartao'
-            ? 'Passe o cartão na maquininha e confirme aqui quando a transação for aprovada.'
-            : 'Mostre a chave Pix ao cliente e confirme aqui quando o pagamento aparecer no app do banco.'}
-        </p>
-      )}
-    </Modal>
-  );
-}
 
 function CustomerDialog({ onClose, onSave }: { onClose: () => void; onSave: (name: string) => void }) {
   const [name, setName] = useState('');
@@ -768,7 +743,9 @@ function ReceiptView({ r }: { r: Receipt }) {
       <div className="r-line"><span>Subtotal</span><span>{formatBRL(r.subtotal)}</span></div>
       {r.discount > 0 && <div className="r-line"><span>Desconto</span><span>− {formatBRL(r.discount)}</span></div>}
       <div className="r-line"><b>TOTAL</b><b>{formatBRL(r.total)}</b></div>
-      <div className="r-line"><span>{METHOD_LABEL[r.method]}</span><span>{formatBRL(r.received)}</span></div>
+      {(r.payments ?? [{ method: r.method, amount: r.received }]).map((p, i) => (
+        <div key={i} className="r-line"><span>{METHOD_LABEL[p.method] ?? p.method}{p.method === 'credito' && r.installments && r.installments > 1 ? ` (${r.installments}x)` : ''}</span><span>{formatBRL(p.method === 'dinheiro' && r.payments ? p.amount + r.change : p.amount)}</span></div>
+      ))}
       {r.change > 0 && <div className="r-line"><span>Troco</span><span>{formatBRL(r.change)}</span></div>}
     </div>
   );
