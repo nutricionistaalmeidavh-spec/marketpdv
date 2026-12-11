@@ -74,15 +74,18 @@ Convenções:
 
 | | Item | Origem |
 |---|---|---|
-| [ ] | Contas a pagar e receber, recorrências, liquidação parcial | `server/finance-advanced.js`, `server/recurrence.js` |
-| [ ] | Kanban financeiro, previsão de recebimentos de cartão | `src/finance-board.js` |
-| [ ] | Importação de extrato OFX | `src/ofx.js` |
-| [ ] | DRE gerencial com CMV | `server/reports.js` |
-| [ ] | Dashboard e relatórios reais em PDF e XLSX: vendas por período, produto, categoria, operador, forma de pagamento, curva ABC, margem | `server/reports.js`, `src/analytics-model.js` |
-| [ ] | Licenciamento pela Central ArtiSys (e-mail + código, trial, validação offline, falha de rede não bloqueia) | `docs/LICENCIAMENTO.md` |
-| [ ] | Instalador Windows NSIS, dados no perfil do usuário, aviso de atualização com autorização | `electron-builder.yml`, `desktop/update.cjs` |
-| [ ] | Onboarding de primeiro acesso, dispensável; estados vazios que orientam | `src/onboarding.js` |
-| [ ] | Telemetria opt-in, sem dados de venda ou cliente | |
+| [x] | Contas a pagar e receber, parcelas, recorrências, liquidação parcial, juros/multa | `server/finance-advanced.js`, `server/recurrence.js` |
+| [x] | Kanban financeiro, previsão de recebimentos de cartão | `src/finance-board.js`, `server/card-forecast.js` |
+| [x] | Importação de extrato OFX (1.x e 2.x, idempotente por FITID) e conciliação com as contas | `src/ofx.js` |
+| [x] | DRE gerencial com CMV (competência; compras de mercadoria e investimentos fora da despesa) | `server/reports.js` |
+| [x] | Dashboard e relatórios em PDF e XLSX: vendas por período, produto, categoria, operador, forma de pagamento, curva ABC, margem | `server/reports.js`, `src/analytics-model.js` |
+| [x] | Licenciamento pela Central ArtiSys (e-mail + código, avaliação de 15 dias, validação offline P-256, falha de rede não bloqueia) | `server/commercial.js` |
+| [ ] | Bloquear venda quando a licença estiver expirada ou revogada (`getLicense().status().usable` no executor de comandos) | |
+| [x] | Instalador Windows NSIS (config), dados em `%APPDATA%/MarketPDV/dados`, servidor local embutido, aviso de atualização com autorização e checksum | `electron-builder.yml`, `desktop/update.cjs` |
+| [H] | Gerar o instalador com `build-runtime/node.exe` e a chave da Central; instalar, atualizar por cima e reinstalar preservando dados | |
+| [x] | Onboarding de primeiro acesso, dispensável e calculado pelo estado real; estados vazios que orientam | `src/onboarding.js` |
+| [ ] | Telemetria opt-in: filtro de campos pronto (`server/modules/telemetria`); falta a opção nas configurações e o envio | |
+| [ ] | Custo e categoria por produto vêm do cadastro do P1 (`products.cost`, `products.category`); até lá a margem mostra "sem custo" | |
 
 ## P3: Celular, tablet e rede
 

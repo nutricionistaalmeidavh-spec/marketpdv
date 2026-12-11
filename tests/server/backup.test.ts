@@ -4,6 +4,7 @@ import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { MIGRATIONS } from '../../server/migrations/index.ts';
 import { openDb } from '../../server/db.ts';
 import { executeCommand } from '../../server/commands.ts';
 import '../../server/commands/index.ts';
@@ -101,7 +102,8 @@ test('atualização com migrations novas faz backup antes', () => {
     const db = openDb(t.dbPath, { beforeMigrate: backupBeforeMigrate(t.backups) });
     const pre = listBackups(t.backups).filter((m) => m.kind === 'pre-update');
     assert.equal(pre.length, 1);
-    assert.equal(pre[0].schemaVersion, 1);
+    // Versão gravada = maior migration já aplicada (as de outras etapas, como 0200, continuam aplicadas).
+    assert.equal(pre[0].schemaVersion, Math.max(...MIGRATIONS.map((m) => m.version).filter((v) => v !== 2)));
     db.close();
     // Reabrir sem migrations pendentes não cria outro.
     openDb(t.dbPath, { beforeMigrate: backupBeforeMigrate(t.backups) }).close();

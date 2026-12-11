@@ -1,6 +1,64 @@
-// Casca desktop do MarketPDV. Carrega o build do Vite (dist/) em uma janela sem moldura.
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+// Casca desktop do MarketPDV.
+// - App instalado (ou MARKETPDV_SERVER=1): sobe o servidor local (server/main.ts) com o Node empacotado,
+//   dados na pasta do usuário (%APPDATA%/MarketPDV/dados), e abre a janela em http://127.0.0.1:4317.
+// - Desenvolvimento sem servidor: carrega o build do Vite (dist/) direto, em modo local.
+const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
+const { spawn } = require('node:child_process');
+const { existsSync } = require('node:fs');
 const path = require('node:path');
+const update = require('./update.cjs');
+
+const PORT = Number(process.env.MARKETPDV_PORT || 4317);
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const ROOT = path.join(__dirname, '..');
+const useServer = app.isPackaged || process.env.MARKETPDV_SERVER === '1';
+let server = null;
+
+// Uma instância só: duas abrindo o mesmo banco seria corrupção certa.
+if (!app.requestSingleInstanceLock()) app.quit();
+
+function nodeRuntime() {
+  // Node 22 empacotado em resources/runtime (ver electron-builder.yml); em dev, o node do PATH.
+  const bundled = path.join(process.resourcesPath || '', 'runtime', process.platform === 'win32' ? 'node.exe' : 'node');
+  return app.isPackaged && existsSync(bundled) ? bundled : process.env.MARKETPDV_NODE || 'node';
+}
+
+async function startServer() {
+  const dataDir = path.join(app.getPath('userData'), 'dados');
+  const env = {
+    ...process.env,
+    MARKETPDV_DATA: dataDir,
+    MARKETPDV_PORT: String(PORT),
+    MARKETPDV_STATIC: path.join(ROOT, 'dist'),
+  };
+  // A distribuição comercial exige licença; a chave pública vai em resources/licenca.jwk.json.
+  const keyFile = path.join(process.resourcesPath || '', 'licenca.jwk.json');
+  if (app.isPackaged && existsSync(keyFile)) {
+    env.MARKETPDV_LICENSE = 'required';
+    env.MARKETPDV_LICENSE_KEY = require('node:fs').readFileSync(keyFile, 'utf8');
+  }
+  server = spawn(nodeRuntime(), ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'server', 'main.ts')], {
+    cwd: ROOT,
+    env,
+    stdio: ['ignore', 'inherit', 'inherit'],
+    windowsHide: true,
+  });
+  server.on('exit', (code) => {
+    if (code && !app.isQuitting) {
+      dialog.showErrorBox('MarketPDV', 'O servidor local parou (código ' + code + '). Seus dados estão preservados; abra o MarketPDV de novo.');
+      app.quit();
+    }
+  });
+  for (let i = 0; i < 100; i++) {
+    try {
+      if ((await fetch(ORIGIN + '/api/health')).ok) return;
+    } catch {
+      /* subindo */
+    }
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error('O servidor local não respondeu.');
+}
 
 function createWindow() {
   const win = new BrowserWindow({
@@ -23,7 +81,37 @@ function createWindow() {
     if (url.startsWith('https://')) shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith(ORIGIN) && !url.startsWith('file://')) e.preventDefault();
+  });
+  if (useServer) win.loadURL(ORIGIN + '/');
+  else win.loadFile(path.join(ROOT, 'dist', 'index.html'));
+  return win;
+}
+
+/** Aviso de atualização: nunca instala sem o usuário autorizar; falha de rede é silenciosa. */
+async function checkForUpdate(win) {
+  if (!app.isPackaged) return;
+  try {
+    const release = await update.latestRelease();
+    if (!release || !update.isNewer(release.tag_name || '', app.getVersion())) return;
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'info',
+      buttons: ['Atualizar agora', 'Depois'],
+      defaultId: 1,
+      cancelId: 1,
+      title: 'Atualização disponível',
+      message: 'MarketPDV ' + release.tag_name + ' está disponível (você usa a ' + app.getVersion() + ').',
+      detail: 'Feche o caixa antes de atualizar. Um backup do banco é feito automaticamente antes da nova versão mexer nos dados.',
+    });
+    if (response !== 0) return;
+    const file = await update.downloadVerified(release, path.join(app.getPath('temp'), 'marketpdv-updates'));
+    if (!(await update.verifyFile(file.file, file.sha256))) throw new Error('Checksum não confere');
+    shell.openPath(file.file);
+    app.quit();
+  } catch (e) {
+    console.error('Atualização:', e.message);
+  }
 }
 
 ipcMain.on('window:minimize', (e) => BrowserWindow.fromWebContents(e.sender)?.minimize());
@@ -33,5 +121,24 @@ ipcMain.on('window:maximize', (e) => {
 });
 ipcMain.on('window:close', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
 
-app.whenReady().then(createWindow);
+app.on('second-instance', () => {
+  const w = BrowserWindow.getAllWindows()[0];
+  if (w) (w.isMinimized() && w.restore(), w.focus());
+});
+
+app.whenReady().then(async () => {
+  try {
+    if (useServer) await startServer();
+  } catch (e) {
+    dialog.showErrorBox('MarketPDV', e.message);
+    return app.quit();
+  }
+  const win = createWindow();
+  setTimeout(() => checkForUpdate(win), 15000);
+});
+
+app.on('before-quit', () => {
+  app.isQuitting = true;
+  if (server && !server.killed) server.kill();
+});
 app.on('window-all-closed', () => app.quit());
