@@ -1,0 +1,12 @@
+// Registro das migrations, em ordem. Para criar uma nova: copie o padrão NNNN_nome.ts com o próximo
+// número livre e acrescente aqui. Threads paralelas: reserve o número no PR (P1 usa 0100+, P2 0200+,
+// P3/P4 0300+) para não colidir; a ordem de aplicação é sempre pelo número.
+import fundacao from './0001_fundacao.ts';
+
+export interface Migration {
+  version: number;
+  name: string;
+  sql: string;
+}
+
+export const MIGRATIONS: readonly Migration[] = [fundacao];
