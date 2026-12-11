@@ -14,23 +14,31 @@
     "desktop": "vite build && electron .",
     "screenshot": "node e2e/screenshot.mjs",
     "server": "node --disable-warning=ExperimentalWarning server/main.ts",
-    "e2e:auth": "node e2e/auth-flow.mjs"
+    "screenshot:gestao": "node e2e/gestao.mjs",
+    "e2e:auth": "node e2e/auth-flow.mjs",
+    "dist:win": "npm run build && electron-builder --win nsis",
+    "desktop:server": "vite build && MARKETPDV_SERVER=1 electron .",
+    "e2e:gestao-online": "node e2e/gestao-online.mjs"
   },
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
+    "exceljs": "^4.4.0",
     "lucide-react": "^1.90.0",
     "qrcode-generator": "^1.5.2",
+    "pdfkit": "^0.17.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "@types/pdfkit": "^0.17.7",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "electron": "^39.8.10",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.9.3",
     "vite": "^8.4.2"
   }

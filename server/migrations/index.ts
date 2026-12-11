@@ -4,6 +4,7 @@
 import fundacao from './0001_fundacao.ts';
 import vendas from './0002_vendas.ts';
 import operacao from './0100_operacao.ts';
+import financeiro from './0200_financeiro.ts';
 
 export interface Migration {
   version: number;
@@ -11,4 +12,4 @@ export interface Migration {
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao];
+export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro];

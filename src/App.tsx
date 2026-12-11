@@ -337,7 +337,7 @@ export default function App() {
           <button className="nav-item active" aria-current="page"><Wallet size={16} />Caixa</button>
           <button className="nav-item" onClick={comingSoon('Produtos')}><Package size={16} />Produtos</button>
           <button className="nav-item" onClick={comingSoon('Clientes')}><Users size={16} />Clientes</button>
-          <button className="nav-item" onClick={comingSoon('Relatórios')}><ChartNoAxesColumn size={16} />Relatórios</button>
+          <button className="nav-item" onClick={() => { location.hash = '#/gestao/painel'; }}><ChartNoAxesColumn size={16} />Relatórios</button>
           <button className="nav-item" onClick={comingSoon('Configurações')}><Settings size={16} />Configurações</button>
         </nav>
         <div className="topbar-right">
