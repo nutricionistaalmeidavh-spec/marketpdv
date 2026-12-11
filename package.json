@@ -13,7 +13,8 @@
     "test": "node --test --disable-warning=ExperimentalWarning \"tests/**/*.test.ts\"",
     "desktop": "vite build && electron .",
     "screenshot": "node e2e/screenshot.mjs",
-    "server": "node --disable-warning=ExperimentalWarning server/main.ts"
+    "server": "node --disable-warning=ExperimentalWarning server/main.ts",
+    "e2e:auth": "node e2e/auth-flow.mjs"
   },
   "engines": {
     "node": ">=22"
