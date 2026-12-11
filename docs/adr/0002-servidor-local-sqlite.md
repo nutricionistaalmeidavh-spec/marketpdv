@@ -24,7 +24,7 @@ A tela continua em React; regras que gravam dados passam a viver num servidor lo
 - O executor confere a permissão, pede aprovação quando `approval` devolve uma regra, roda `run` e grava auditoria e idempotência na mesma transação. Reenvio com o mesmo `commandId` devolve o resultado guardado.
 - Erros de regra: `check(cond, 'mensagem em pt-BR')` ou `ruleError(...)`.
 
-**Leituras** (`registerRoute` em `server/http.ts`): rotas `GET` com `permission`. Não usar rota para escrever.
+**Leituras** (`registerRoute` em `server/routes.ts`, num módulo importado por `server/routes/index.ts`): rotas `GET` com `permission`; o `ctx.db` da rota é o banco atual. Não usar rota para escrever.
 
 **Permissões** (`server/permissions.ts`): `admin`, `manager`, `cashier` com padrão por perfil e lista personalizada por usuário. `users`, `settings` e `backup` são exclusivos do administrador. Nova permissão = nova chave em `PERMISSIONS` e no padrão dos perfis.
 

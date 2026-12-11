@@ -22,38 +22,13 @@ import {
 } from './auth.ts';
 import { executeCommand, listCommands } from './commands.ts';
 import './commands/index.ts';
+import './routes/index.ts';
+import { findRoute, type Route, type RouteContext } from './routes.ts';
+
+export { registerRoute, type Route, type RouteContext } from './routes.ts';
 
 export const COOKIE = 'mpdv_session';
 const BODY_LIMIT = 1024 * 1024;
-
-export interface RouteContext {
-  db: Db;
-  req: IncomingMessage;
-  res: ServerResponse;
-  url: URL;
-  user: User | null;
-  /** Corpo JSON já lido (POST/PUT). */
-  body: unknown;
-  setSession: (u: User) => void;
-  clearSession: () => void;
-}
-
-export interface Route {
-  method: 'GET' | 'POST';
-  path: string;
-  /** true = não exige login. */
-  public?: boolean;
-  permission?: Permission;
-  handler: (ctx: RouteContext) => unknown | Promise<unknown>;
-}
-
-const routes = new Map<string, Route>();
-/** Rotas extras (relatórios, backup, etc.). Escritas de negócio devem ser comandos, não rotas. */
-export function registerRoute(r: Route): void {
-  const key = r.method + ' ' + r.path;
-  if (routes.has(key)) throw new Error('Rota já registrada: ' + key);
-  routes.set(key, r);
-}
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const isJson = (req: IncomingMessage) => /^application\/json\s*(;|$)/i.test(req.headers['content-type'] || '');
@@ -152,7 +127,7 @@ export function createLocalServer(opts: LocalServerOptions): Server {
           res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
         },
       };
-      const route = routes.get(req.method + ' ' + url.pathname) ?? builtin.get(req.method + ' ' + url.pathname);
+      const route = builtin.get(req.method + ' ' + url.pathname) ?? findRoute(req.method ?? '', url.pathname);
       if (!route) throw new AppError(404, 'Não encontrado');
       if (!route.public && !user) throw new AppError(401, 'Entre no MarketPDV');
       if (route.permission && !can(user, route.permission)) throw new AppError(403, 'Seu perfil não permite esta operação');
