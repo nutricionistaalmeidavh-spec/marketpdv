@@ -1,0 +1,74 @@
+// Leituras P1: turno atual, catálogo, estoque/alertas, compras, promoções e clientes.
+import { registerRoute } from '../routes.ts';
+import { AppError } from '../errors.ts';
+import { localDate } from '../../src/features/shared/rules.ts';
+import { operatorView } from '../../src/features/cash/shift.ts';
+import { balance, lotBalances, stockAlerts } from '../../src/features/stock/ledger.ts';
+import { activePromotions } from '../../src/features/promotions/promotions.ts';
+import { openBalance } from '../../src/features/customers/customers.ts';
+import * as repo from '../modules/p1/repo.ts';
+
+registerRoute({
+  method: 'GET',
+  path: '/api/cash/current',
+  permission: 'cash',
+  handler: ({ db, user }) => {
+    const book = repo.loadCashBook(db, user!.id);
+    const shift = book.shifts[0];
+    return shift ? { shift: { id: shift.id, opening: shift.opening, openedAt: shift.openedAt, blind: shift.blind }, summary: operatorView(book, shift) } : { shift: null };
+  },
+});
+
+registerRoute({
+  method: 'GET',
+  path: '/api/products',
+  permission: 'sale',
+  handler: ({ db }) => ({ products: repo.loadCatalog(db) }),
+});
+
+registerRoute({
+  method: 'GET',
+  path: '/api/stock',
+  permission: 'stock',
+  handler: ({ db, url }) => {
+    const catalog = repo.loadCatalog(db);
+    const sku = url.searchParams.get('sku');
+    if (sku) {
+      if (!catalog.some((p) => p.id === sku)) throw new AppError(404, 'Produto não encontrado');
+      const book = repo.loadStock(db, [sku]);
+      return { sku, qty: balance(book, sku), avgCost: book.avgCost[sku] ?? 0, lots: lotBalances(book, sku), moves: book.moves.slice(-100).reverse() };
+    }
+    const book = repo.loadStock(db, catalog.map((p) => p.id));
+    return {
+      items: catalog.map((p) => ({ sku: p.id, name: p.name, qty: balance(book, p.id), avgCost: book.avgCost[p.id] ?? 0 })),
+      alerts: stockAlerts(book, catalog, localDate(Date.now())),
+    };
+  },
+});
+
+registerRoute({
+  method: 'GET',
+  path: '/api/purchases',
+  permission: 'stock',
+  handler: ({ db }) => repo.loadPurchases(db),
+});
+
+registerRoute({
+  method: 'GET',
+  path: '/api/promotions',
+  permission: 'sale',
+  handler: ({ db }) => {
+    const all = repo.loadPromotions(db);
+    return { promotions: all, active: activePromotions(all, Date.now()).map((r) => r.id) };
+  },
+});
+
+registerRoute({
+  method: 'GET',
+  path: '/api/customers',
+  permission: 'customers',
+  handler: ({ db }) => {
+    const rs = repo.loadReceivables(db);
+    return { customers: repo.loadCustomers(db).map((c) => ({ ...c, balance: openBalance(rs, c.id) })) };
+  },
+});
