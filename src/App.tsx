@@ -1,0 +1,717 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Banknote, Barcode, Bell, Calendar, ChartNoAxesColumn, Check, ChevronDown, Clock, CreditCard,
+  Diamond, Keyboard, LayoutGrid, List, Minus, Package, Pause, Plus, Printer, ScanLine, Search,
+  Settings, ShoppingCart, Square, Tag, Trash2, User, UserPlus, Users, Wallet, X, ShoppingBasket,
+  RotateCcw,
+} from 'lucide-react';
+import { CATALOG_BY_ID, CATEGORIES, PRODUCTS } from './data/catalog.ts';
+import {
+  addItem, change, computeTotals, lineSubtotal, newSale, NO_DISCOUNT, removeItem, setDiscount, setQty,
+} from './domain/cart.ts';
+import { formatBRL, parseBRL, type Cents } from './domain/money.ts';
+import { filterProducts, findByEan, type SortKey } from './domain/search.ts';
+import type { CategoryId, PaymentMethod, Sale } from './domain/types.ts';
+import { CategoryIcon, ProductArt } from './components/ProductArt.tsx';
+import { Modal } from './components/Modal.tsx';
+
+const STORAGE_KEY = 'marketpdv:caixa:v1';
+const OPERATOR = 'João Silva';
+const REGISTER = 'Caixa 01';
+const CUSTOMERS_DEFAULT = ['Consumidor final', 'Maria Oliveira', 'Carlos Pereira'];
+
+const METHOD_LABEL: Record<PaymentMethod, string> = { dinheiro: 'Dinheiro', cartao: 'Cartão', pix: 'Pix' };
+
+interface Receipt {
+  sale: Sale;
+  method: PaymentMethod;
+  subtotal: Cents;
+  discount: Cents;
+  total: Cents;
+  received: Cents;
+  change: Cents;
+  at: string;
+}
+
+interface Persisted {
+  sale: Sale;
+  suspended: Sale[];
+  nextNumber: number;
+  lastReceipt: Receipt | null;
+  customers: string[];
+}
+
+function demoState(): Persisted {
+  let sale = newSale(154);
+  sale = addItem(sale, 'p01');
+  sale = addItem(sale, 'p03');
+  sale = addItem(sale, 'p02', 2);
+  sale = addItem(sale, 'p06');
+  return { sale, suspended: [], nextNumber: 155, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
+}
+
+function loadState(): Persisted {
+  if (new URLSearchParams(location.search).has('demo')) return demoState();
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw) as Persisted;
+  } catch { /* estado corrompido: começa do zero */ }
+  return { sale: newSale(1), suspended: [], nextNumber: 2, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
+}
+
+const saleNo = (n: number) => `Nº ${String(n).padStart(6, '0')}`;
+
+type ModalKind = null | 'pay' | 'cancel' | 'shortcuts' | 'receipt' | 'customer' | 'suspended';
+
+declare global {
+  interface Window {
+    marketpdv?: { minimize(): void; maximize(): void; close(): void };
+  }
+}
+
+export default function App() {
+  const [state, setState] = useState<Persisted>(loadState);
+  const { sale, suspended, lastReceipt, customers } = state;
+
+  const [category, setCategory] = useState<CategoryId | 'todos'>('todos');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<SortKey>('mais-vendidos');
+  const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [ean, setEan] = useState('');
+  const [eanError, setEanError] = useState<string | null>(null);
+  const [method, setMethod] = useState<PaymentMethod>('dinheiro');
+  const [modal, setModal] = useState<ModalKind>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [discountMode, setDiscountMode] = useState<'value' | 'percent'>(
+    sale.discount.kind === 'percent' ? 'percent' : 'value',
+  );
+  const [discountText, setDiscountText] = useState(() =>
+    sale.discount.kind === 'percent' ? String(sale.discount.percent) : formatBRL(sale.discount.cents),
+  );
+  const [now, setNow] = useState(() => new Date());
+
+  const eanRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  }, [state]);
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 15_000);
+    return () => clearInterval(t);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3200);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const focusScanner = useCallback(() => requestAnimationFrame(() => eanRef.current?.focus()), []);
+  useEffect(() => { if (modal === null) focusScanner(); }, [modal, focusScanner]);
+
+  const totals = useMemo(() => computeTotals(sale, CATALOG_BY_ID), [sale]);
+  const products = useMemo(() => filterProducts(PRODUCTS, { category, query, sort }), [category, query, sort]);
+
+  const updateSale = (fn: (s: Sale) => Sale) => setState((st) => ({ ...st, sale: fn(st.sale) }));
+
+  function resetDiscountInputs() {
+    setDiscountMode('value');
+    setDiscountText(formatBRL(0));
+  }
+
+  function startNextSale(st: Persisted, extra: Partial<Persisted> = {}): Persisted {
+    return { ...st, ...extra, sale: newSale(st.nextNumber), nextNumber: st.nextNumber + 1 };
+  }
+
+  function addProduct(id: string) {
+    updateSale((s) => addItem(s, id));
+    focusScanner();
+  }
+
+  function submitEan(e: React.FormEvent) {
+    e.preventDefault();
+    const code = ean.trim();
+    if (!code) return;
+    const p = findByEan(PRODUCTS, code);
+    if (!p) {
+      setEanError(`Código ${code} não encontrado`);
+      return;
+    }
+    setEanError(null);
+    updateSale((s) => addItem(s, p.id));
+    setEan('');
+  }
+
+  function applyDiscount(text: string, mode: 'value' | 'percent') {
+    if (mode === 'percent') {
+      const n = Number(text.replace(',', '.').replace('%', '').trim() || '0');
+      if (!Number.isFinite(n) || n < 0 || n > 100) return;
+      updateSale((s) => setDiscount(s, { kind: 'percent', percent: n }));
+    } else {
+      const c = parseBRL(text);
+      if (c === null) return;
+      updateSale((s) => setDiscount(s, { kind: 'value', cents: c }));
+    }
+  }
+
+  function toggleDiscountMode() {
+    const mode = discountMode === 'value' ? 'percent' : 'value';
+    setDiscountMode(mode);
+    const text = mode === 'percent' ? '0' : formatBRL(0);
+    setDiscountText(text);
+    updateSale((s) => setDiscount(s, mode === 'percent' ? { kind: 'percent', percent: 0 } : NO_DISCOUNT));
+  }
+
+  const hasItems = sale.lines.length > 0;
+
+  function openPayment(m?: PaymentMethod) {
+    if (m) setMethod(m);
+    if (!hasItems) { setToast('Adicione itens antes de receber o pagamento'); return; }
+    setModal('pay');
+  }
+
+  function suspendSale() {
+    if (!hasItems) { setToast('Não há itens para suspender'); return; }
+    setState((st) => startNextSale(st, { suspended: [...st.suspended, st.sale] }));
+    resetDiscountInputs();
+    setToast(`Venda ${saleNo(sale.number)} suspensa`);
+  }
+
+  function resumeSale(n: number) {
+    setState((st) => {
+      const target = st.suspended.find((s) => s.number === n);
+      if (!target) return st;
+      const rest = st.suspended.filter((s) => s.number !== n);
+      // A venda atual, se tiver itens, vai para a fila de suspensas.
+      const queue = st.sale.lines.length > 0 ? [...rest, st.sale] : rest;
+      return { ...st, sale: target, suspended: queue };
+    });
+    const target = suspended.find((s) => s.number === n);
+    if (target) {
+      setDiscountMode(target.discount.kind);
+      setDiscountText(target.discount.kind === 'percent' ? String(target.discount.percent) : formatBRL(target.discount.cents));
+    }
+    setModal(null);
+    setToast(`Venda ${saleNo(n)} retomada`);
+  }
+
+  function confirmCancel() {
+    setState((st) => ({ ...st, sale: { ...newSale(st.sale.number) } }));
+    resetDiscountInputs();
+    setModal(null);
+    setToast('Venda cancelada');
+  }
+
+  function finalize(received: Cents) {
+    const r: Receipt = {
+      sale,
+      method,
+      subtotal: totals.subtotal,
+      discount: totals.discount,
+      total: totals.total,
+      received,
+      change: method === 'dinheiro' ? received - totals.total : 0,
+      at: new Date().toISOString(),
+    };
+    setState((st) => startNextSale(st, { lastReceipt: r }));
+    resetDiscountInputs();
+    setMethod('dinheiro');
+    setModal(null);
+    setToast(
+      `Venda ${saleNo(sale.number)} finalizada` +
+        (r.change > 0 ? `. Troco: ${formatBRL(r.change)}` : ''),
+    );
+  }
+
+  // Atalhos de teclado do caixa.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (modal !== null) return;
+      const map: Record<string, () => void> = {
+        F1: () => setModal('shortcuts'),
+        F2: () => searchRef.current?.focus(),
+        F3: () => eanRef.current?.focus(),
+        F5: () => openPayment('dinheiro'),
+        F6: () => openPayment('cartao'),
+        F7: () => openPayment('pix'),
+        F8: suspendSale,
+        F9: () => (hasItems ? setModal('cancel') : setToast('Não há venda para cancelar')),
+        F10: () => openPayment(),
+        F11: () => (lastReceipt ? setModal('receipt') : setToast('Nenhum cupom emitido ainda')),
+      };
+      const fn = map[e.key];
+      if (fn) { e.preventDefault(); fn(); }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const comingSoon = (label: string) => () => setToast(`${label}: disponível em breve`);
+
+  const dateLabel = now.toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+    .replace(/^./, (c) => c.toUpperCase()).replace(/\./g, '');
+  const timeLabel = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
+  return (
+    <div className="app">
+      {/* ===== Barra superior ===== */}
+      <header className="topbar">
+        <div className="brand">
+          <span className="brand-mark"><ShoppingCart size={20} /></span>
+          <div>
+            <div className="brand-name">Market<span>PDV</span></div>
+            <div className="brand-sub">PDV – Mercado e Conveniência</div>
+          </div>
+        </div>
+        <nav className="mainnav" aria-label="Módulos">
+          <button className="nav-item active" aria-current="page"><Wallet size={16} />Caixa</button>
+          <button className="nav-item" onClick={comingSoon('Produtos')}><Package size={16} />Produtos</button>
+          <button className="nav-item" onClick={comingSoon('Clientes')}><Users size={16} />Clientes</button>
+          <button className="nav-item" onClick={comingSoon('Relatórios')}><ChartNoAxesColumn size={16} />Relatórios</button>
+          <button className="nav-item" onClick={comingSoon('Configurações')}><Settings size={16} />Configurações</button>
+        </nav>
+        <div className="topbar-right">
+          <button className="icon-btn" aria-label="Notificações" onClick={() => setToast('Nenhuma notificação nova')}>
+            <Bell size={18} />
+          </button>
+          <div className="operator" title={`Operador: ${OPERATOR}`}>
+            <span className="avatar"><User size={16} /></span>
+            <div>
+              <strong>Operador</strong>
+              <small>{REGISTER}</small>
+            </div>
+            <ChevronDown size={14} />
+          </div>
+          {window.marketpdv && (
+            <div className="window-ctrls">
+              <button aria-label="Minimizar" onClick={() => window.marketpdv?.minimize()}><Minus size={14} /></button>
+              <button aria-label="Maximizar" onClick={() => window.marketpdv?.maximize()}><Square size={12} /></button>
+              <button aria-label="Fechar" onClick={() => window.marketpdv?.close()}><X size={14} /></button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main className="workspace">
+        {/* ===== Categorias ===== */}
+        <aside className="categories" aria-label="Categorias">
+          <h3>Categorias</h3>
+          <button className={`cat ${category === 'todos' ? 'active' : ''}`} onClick={() => setCategory('todos')}>
+            <LayoutGrid size={16} />Todos os produtos
+          </button>
+          {CATEGORIES.map((c) => (
+            <button key={c.id} className={`cat ${category === c.id ? 'active' : ''}`} onClick={() => setCategory(c.id)}>
+              <CategoryIcon category={c.id} />{c.label}
+            </button>
+          ))}
+        </aside>
+
+        {/* ===== Produtos ===== */}
+        <section className="catalog panel" aria-label="Produtos">
+          <div className="lookup">
+            <form className="field" onSubmit={submitEan}>
+              <label htmlFor="ean">Código de barras (EAN)</label>
+              <div className={`input ${eanError ? 'invalid' : ''}`}>
+                <Barcode size={18} />
+                <input
+                  id="ean"
+                  ref={eanRef}
+                  value={ean}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="Bipe o código"
+                  onChange={(e) => { setEan(e.target.value); setEanError(null); }}
+                />
+                <button type="submit" className="icon-btn ghost" aria-label="Adicionar pelo código"><ScanLine size={18} /></button>
+              </div>
+              {eanError && <span className="field-error" role="alert">{eanError}</span>}
+            </form>
+            <div className="field grow">
+              <label htmlFor="busca">ou busque por nome, código ou referência</label>
+              <div className="input">
+                <Search size={18} />
+                <input
+                  id="busca"
+                  ref={searchRef}
+                  value={query}
+                  placeholder="Buscar produto..."
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && products.length === 1) { addProduct(products[0].id); setQuery(''); }
+                    if (e.key === 'Escape') { setQuery(''); focusScanner(); }
+                  }}
+                />
+                <kbd>F2</kbd>
+              </div>
+            </div>
+          </div>
+
+          <div className="catalog-head">
+            <h2>Produtos</h2>
+            <div className="catalog-tools">
+              <label htmlFor="ordem">Ordenar:</label>
+              <select id="ordem" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
+                <option value="mais-vendidos">Mais vendidos</option>
+                <option value="nome">Nome (A–Z)</option>
+                <option value="menor-preco">Menor preço</option>
+                <option value="maior-preco">Maior preço</option>
+              </select>
+              <div className="segmented" role="group" aria-label="Visualização">
+                <button className={view === 'grid' ? 'on' : ''} aria-pressed={view === 'grid'} aria-label="Grade" onClick={() => setView('grid')}><LayoutGrid size={15} /></button>
+                <button className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} aria-label="Lista" onClick={() => setView('list')}><List size={15} /></button>
+              </div>
+            </div>
+          </div>
+
+          {products.length === 0 ? (
+            <div className="empty">
+              <Search size={28} />
+              <p>Nenhum produto encontrado{query && <> para “{query}”</>}.</p>
+              <button className="btn" onClick={() => { setQuery(''); setCategory('todos'); }}>Limpar filtros</button>
+            </div>
+          ) : (
+            <div className={view === 'grid' ? 'grid' : 'rows'}>
+              {products.map((p) => (
+                <article key={p.id} className="card">
+                  <ProductArt category={p.category} size={view === 'grid' ? 64 : 36} />
+                  <div className="card-info">
+                    <h4>{p.name}</h4>
+                    <span className="muted">{p.detail}</span>
+                  </div>
+                  <div className="card-foot">
+                    <strong className="price">{formatBRL(p.price)}</strong>
+                    <button className="add-btn" aria-label={`Adicionar ${p.name}`} onClick={() => addProduct(p.id)}>
+                      <Plus size={16} strokeWidth={3} />
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* ===== Venda ===== */}
+        <section className="sale panel" aria-label="Venda em andamento">
+          <div className="sale-head">
+            <h2><ShoppingCart size={20} />Venda em andamento</h2>
+            <div className="sale-badges">
+              {suspended.length > 0 && (
+                <button className="badge warn" onClick={() => setModal('suspended')}>
+                  <RotateCcw size={12} />{suspended.length} suspensa{suspended.length > 1 ? 's' : ''}
+                </button>
+              )}
+              <span className="badge">{saleNo(sale.number)}</span>
+            </div>
+          </div>
+
+          <label className="label" htmlFor="cliente">Cliente</label>
+          <div className="customer-row">
+            <div className="input select">
+              <User size={16} />
+              <select id="cliente" value={sale.customer} onChange={(e) => updateSale((s) => ({ ...s, customer: e.target.value }))}>
+                {customers.map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </div>
+            <button className="icon-btn outline" aria-label="Novo cliente" onClick={() => setModal('customer')}>
+              <UserPlus size={18} />
+            </button>
+          </div>
+
+          <div className="items">
+            <div className="items-head">
+              <span>Item</span><span>Qtd</span><span>Valor unit.</span><span>Subtotal</span><span />
+            </div>
+            {!hasItems ? (
+              <div className="empty small">
+                <ShoppingBasket size={26} />
+                <p>Nenhum item na venda.<br />Bipe um código ou clique em <b>+</b> em um produto.</p>
+              </div>
+            ) : (
+              <ul>
+                {sale.lines.map((l) => {
+                  const p = CATALOG_BY_ID.get(l.productId);
+                  if (!p) return null;
+                  return (
+                    <li key={l.productId} className="item">
+                      <div className="item-desc">
+                        <ProductArt category={p.category} size={30} />
+                        <div>
+                          <strong>{p.name} {p.detail}</strong>
+                          <small>{p.ean}</small>
+                        </div>
+                      </div>
+                      <div className="stepper">
+                        <button aria-label={`Diminuir ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, l.qty - 1))}><Minus size={12} /></button>
+                        <span aria-live="polite">{l.qty}</span>
+                        <button aria-label={`Aumentar ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, l.qty + 1))}><Plus size={12} /></button>
+                      </div>
+                      <span className="num">{formatBRL(p.price)}</span>
+                      <strong className="num">{formatBRL(lineSubtotal(l, p))}</strong>
+                      <button className="icon-btn danger" aria-label={`Remover ${p.name}`} onClick={() => updateSale((s) => removeItem(s, l.productId))}>
+                        <Trash2 size={15} />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          <div className="summary">
+            <div className="sum-row">
+              <span>Subtotal <small>({totals.itemCount} {totals.itemCount === 1 ? 'item' : 'itens'})</small></span>
+              <strong>{formatBRL(totals.subtotal)}</strong>
+            </div>
+            <div className="sum-row">
+              <span className="with-icon"><Tag size={15} />Desconto</span>
+              <div className="discount">
+                <input
+                  aria-label={discountMode === 'value' ? 'Desconto em reais' : 'Desconto em percentual'}
+                  value={discountText}
+                  disabled={!hasItems}
+                  onChange={(e) => { setDiscountText(e.target.value); applyDiscount(e.target.value, discountMode); }}
+                  onBlur={() => discountMode === 'value' && setDiscountText(formatBRL(sale.discount.kind === 'value' ? sale.discount.cents : 0))}
+                />
+                <button
+                  className={`pct ${discountMode === 'percent' ? 'on' : ''}`}
+                  aria-pressed={discountMode === 'percent'}
+                  aria-label="Desconto em percentual"
+                  disabled={!hasItems}
+                  onClick={toggleDiscountMode}
+                >%</button>
+              </div>
+            </div>
+            {totals.discount > 0 && (
+              <div className="sum-row discount-applied"><span>Desconto aplicado</span><span>− {formatBRL(totals.discount)}</span></div>
+            )}
+            <div className="total">
+              <span>Total a pagar</span>
+              <strong data-testid="total">{formatBRL(totals.total)}</strong>
+            </div>
+          </div>
+
+          <div className="pay-methods" role="group" aria-label="Forma de pagamento">
+            <button className="pay" onClick={() => openPayment('dinheiro')}><Banknote size={24} /><b>Dinheiro</b><small>F5</small></button>
+            <button className="pay" onClick={() => openPayment('cartao')}><CreditCard size={24} /><b>Cartão</b><small>F6</small></button>
+            <button className="pay pix" onClick={() => openPayment('pix')}><Diamond size={24} /><b>Pix</b><small>F7</small></button>
+          </div>
+
+          <div className="actions">
+            <button className="act" onClick={suspendSale}><Pause size={16} /><span><b>Suspender</b><small>F8</small></span></button>
+            <button className="act cancel" onClick={() => (hasItems ? setModal('cancel') : setToast('Não há venda para cancelar'))}>
+              <X size={18} /><span><b>Cancelar</b><small>F9</small></span>
+            </button>
+            <button className="act finish" onClick={() => openPayment()}>
+              <Check size={20} /><span><b>Finalizar venda</b><small>F10</small></span>
+            </button>
+          </div>
+        </section>
+      </main>
+
+      {/* ===== Rodapé ===== */}
+      <footer className="statusbar">
+        <span className="status-ok"><i />{REGISTER} – Aberto</span>
+        <span><User size={14} />Operador: {OPERATOR}</span>
+        <span><Calendar size={14} />{dateLabel}</span>
+        <span><Clock size={14} />{timeLabel}</span>
+        <span className="spacer" />
+        <button className="link" onClick={() => (lastReceipt ? setModal('receipt') : setToast('Nenhum cupom emitido ainda'))}>
+          <Printer size={14} />Imprimir último cupom (F11)
+        </button>
+        <button className="link" onClick={() => setModal('shortcuts')}><Keyboard size={14} />Atalhos (F1)</button>
+      </footer>
+
+      {toast && <div className="toast" role="status">{toast}</div>}
+
+      {modal === 'pay' && (
+        <PaymentDialog
+          total={totals.total}
+          method={method}
+          onMethod={setMethod}
+          onClose={() => setModal(null)}
+          onConfirm={finalize}
+        />
+      )}
+      {modal === 'cancel' && (
+        <Modal
+          title="Cancelar venda?"
+          onClose={() => setModal(null)}
+          footer={<>
+            <button className="btn" onClick={() => setModal(null)} data-autofocus>Voltar</button>
+            <button className="btn danger" onClick={confirmCancel}>Cancelar venda</button>
+          </>}
+        >
+          <p>A venda {saleNo(sale.number)} tem {totals.itemCount} {totals.itemCount === 1 ? 'item' : 'itens'} no total de <b>{formatBRL(totals.total)}</b>. Todos os itens serão removidos.</p>
+        </Modal>
+      )}
+      {modal === 'suspended' && (
+        <Modal title="Vendas suspensas" onClose={() => setModal(null)}>
+          <ul className="suspended-list">
+            {suspended.map((s) => {
+              const t = computeTotals(s, CATALOG_BY_ID);
+              return (
+                <li key={s.number}>
+                  <div><b>{saleNo(s.number)}</b><small>{s.customer} · {t.itemCount} itens</small></div>
+                  <strong>{formatBRL(t.total)}</strong>
+                  <button className="btn" onClick={() => resumeSale(s.number)}>Retomar</button>
+                </li>
+              );
+            })}
+          </ul>
+        </Modal>
+      )}
+      {modal === 'customer' && (
+        <CustomerDialog
+          onClose={() => setModal(null)}
+          onSave={(name) => {
+            setState((st) => ({
+              ...st,
+              customers: st.customers.includes(name) ? st.customers : [...st.customers, name],
+              sale: { ...st.sale, customer: name },
+            }));
+            setModal(null);
+          }}
+        />
+      )}
+      {modal === 'shortcuts' && (
+        <Modal title="Atalhos do caixa" onClose={() => setModal(null)}>
+          <dl className="shortcuts">
+            {[
+              ['F1', 'Ver atalhos'], ['F2', 'Buscar produto'], ['F3', 'Voltar ao código de barras'],
+              ['F5', 'Pagar em dinheiro'], ['F6', 'Pagar com cartão'], ['F7', 'Pagar com Pix'],
+              ['F8', 'Suspender venda'], ['F9', 'Cancelar venda'], ['F10', 'Finalizar venda'],
+              ['F11', 'Imprimir último cupom'], ['Esc', 'Fechar janela / limpar busca'],
+            ].map(([k, v]) => (<div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>))}
+          </dl>
+        </Modal>
+      )}
+      {modal === 'receipt' && lastReceipt && (
+        <Modal
+          title="Último cupom"
+          width={380}
+          onClose={() => setModal(null)}
+          footer={<>
+            <button className="btn" onClick={() => setModal(null)}>Fechar</button>
+            <button className="btn primary" onClick={() => window.print()} data-autofocus><Printer size={16} />Imprimir</button>
+          </>}
+        >
+          <ReceiptView r={lastReceipt} />
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function PaymentDialog(props: {
+  total: Cents;
+  method: PaymentMethod;
+  onMethod: (m: PaymentMethod) => void;
+  onClose: () => void;
+  onConfirm: (received: Cents) => void;
+}) {
+  const { total, method } = props;
+  const [receivedText, setReceivedText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const received = method === 'dinheiro' ? parseBRL(receivedText) : total;
+  const troco = received === null ? null : change(total, received);
+  const canConfirm = !busy && (method !== 'dinheiro' || (received !== null && troco !== null));
+
+  function confirm() {
+    if (!canConfirm || received === null) return;
+    setBusy(true); // evita clique duplo
+    props.onConfirm(received);
+  }
+
+  return (
+    <Modal
+      title="Receber pagamento"
+      onClose={props.onClose}
+      footer={<>
+        <button className="btn" onClick={props.onClose}>Voltar</button>
+        <button className="btn primary" disabled={!canConfirm} onClick={confirm}>
+          <Check size={16} />{method === 'dinheiro' ? 'Confirmar e finalizar' : 'Pagamento recebido'}
+        </button>
+      </>}
+    >
+      <div className="pay-total"><span>Total a pagar</span><strong>{formatBRL(total)}</strong></div>
+      <div className="segmented wide" role="radiogroup" aria-label="Forma de pagamento">
+        {(['dinheiro', 'cartao', 'pix'] as PaymentMethod[]).map((m) => (
+          <button key={m} role="radio" aria-checked={method === m} className={method === m ? 'on' : ''} onClick={() => props.onMethod(m)}>
+            {METHOD_LABEL[m]}
+          </button>
+        ))}
+      </div>
+      {method === 'dinheiro' ? (
+        <form onSubmit={(e) => { e.preventDefault(); confirm(); }}>
+          <label className="label" htmlFor="recebido">Valor recebido</label>
+          <div className="input big">
+            <Banknote size={18} />
+            <input id="recebido" data-autofocus inputMode="decimal" placeholder={formatBRL(total)} value={receivedText} onChange={(e) => setReceivedText(e.target.value)} />
+          </div>
+          <div className="quick-cash">
+            {[total, 2000, 5000, 10000].filter((v, i, a) => v >= total && a.indexOf(v) === i).map((v) => (
+              <button type="button" key={v} className="btn small" onClick={() => setReceivedText(formatBRL(v))}>{formatBRL(v)}</button>
+            ))}
+          </div>
+          <p className={`troco ${troco === null && receivedText ? 'bad' : ''}`}>
+            {received === null ? 'Valor inválido' : troco === null ? (receivedText ? `Faltam ${formatBRL(total - received)}` : 'Informe o valor recebido') : <>Troco: <b>{formatBRL(troco)}</b></>}
+          </p>
+        </form>
+      ) : (
+        <p className="hint">
+          {method === 'cartao'
+            ? 'Passe o cartão na maquininha e confirme aqui quando a transação for aprovada.'
+            : 'Mostre a chave Pix ao cliente e confirme aqui quando o pagamento aparecer no app do banco.'}
+        </p>
+      )}
+    </Modal>
+  );
+}
+
+function CustomerDialog({ onClose, onSave }: { onClose: () => void; onSave: (name: string) => void }) {
+  const [name, setName] = useState('');
+  const valid = name.trim().length >= 3;
+  return (
+    <Modal
+      title="Novo cliente"
+      onClose={onClose}
+      footer={<>
+        <button className="btn" onClick={onClose}>Voltar</button>
+        <button className="btn primary" disabled={!valid} onClick={() => onSave(name.trim())}>Salvar</button>
+      </>}
+    >
+      <form onSubmit={(e) => { e.preventDefault(); if (valid) onSave(name.trim()); }}>
+        <label className="label" htmlFor="nome-cliente">Nome do cliente</label>
+        <div className="input"><User size={16} /><input id="nome-cliente" data-autofocus value={name} onChange={(e) => setName(e.target.value)} /></div>
+      </form>
+    </Modal>
+  );
+}
+
+function ReceiptView({ r }: { r: Receipt }) {
+  return (
+    <div className="receipt" id="cupom">
+      <p className="center"><b>MarketPDV</b><br />Mercado e Conveniência<br />CUPOM NÃO FISCAL</p>
+      <p>{saleNo(r.sale.number)} · {new Date(r.at).toLocaleString('pt-BR')}<br />Cliente: {r.sale.customer}</p>
+      <hr />
+      {r.sale.lines.map((l) => {
+        const p = CATALOG_BY_ID.get(l.productId);
+        if (!p) return null;
+        return (
+          <div key={l.productId} className="r-line">
+            <span>{l.qty} x {p.name} {p.detail}</span>
+            <span>{formatBRL(lineSubtotal(l, p))}</span>
+          </div>
+        );
+      })}
+      <hr />
+      <div className="r-line"><span>Subtotal</span><span>{formatBRL(r.subtotal)}</span></div>
+      {r.discount > 0 && <div className="r-line"><span>Desconto</span><span>− {formatBRL(r.discount)}</span></div>}
+      <div className="r-line"><b>TOTAL</b><b>{formatBRL(r.total)}</b></div>
+      <div className="r-line"><span>{METHOD_LABEL[r.method]}</span><span>{formatBRL(r.received)}</span></div>
+      {r.change > 0 && <div className="r-line"><span>Troco</span><span>{formatBRL(r.change)}</span></div>}
+    </div>
+  );
+}

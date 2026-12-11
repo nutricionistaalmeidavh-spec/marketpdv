@@ -1,0 +1,33 @@
+{
+  "name": "marketpdv",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MarketPDV: frente de caixa para mercado e conveniência",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b",
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "desktop": "vite build && electron .",
+    "screenshot": "node e2e/screenshot.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "lucide-react": "^1.90.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^39.8.10",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2"
+  }
+}
