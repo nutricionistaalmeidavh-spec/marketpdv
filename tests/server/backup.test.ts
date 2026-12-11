@@ -1,3 +1,4 @@
+import { MIGRATIONS } from '../../server/migrations/index.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -101,7 +102,9 @@ test('atualização com migrations novas faz backup antes', () => {
     const db = openDb(t.dbPath, { beforeMigrate: backupBeforeMigrate(t.backups) });
     const pre = listBackups(t.backups).filter((m) => m.kind === 'pre-update');
     assert.equal(pre.length, 1);
-    assert.equal(pre[0].schemaVersion, 1);
+    // Versão do banco antes da atualização: a maior migration aplicada, sem a 2 removida acima
+    // (com P1–P4 em faixas próprias, ela não é mais necessariamente a 1).
+    assert.equal(pre[0].schemaVersion, Math.max(...MIGRATIONS.map((m) => m.version).filter((v) => v !== 2)));
     db.close();
     // Reabrir sem migrations pendentes não cria outro.
     openDb(t.dbPath, { beforeMigrate: backupBeforeMigrate(t.backups) }).close();

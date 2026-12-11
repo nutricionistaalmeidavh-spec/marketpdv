@@ -1,0 +1,10 @@
+{
+  "name": "MarketPDV Móvel",
+  "short_name": "PDV Móvel",
+  "description": "Consulta de preço, estoque e inventário pelo celular na rede da loja",
+  "start_url": "./movel.html",
+  "display": "standalone",
+  "background_color": "#f3f5f8",
+  "theme_color": "#1a9145",
+  "icons": [{ "src": "./movel-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
