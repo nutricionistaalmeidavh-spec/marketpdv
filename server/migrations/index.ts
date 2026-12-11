@@ -2,6 +2,7 @@
 // número livre e acrescente aqui. Threads paralelas: reserve o número no PR (P1 usa 0100+, P2 0200+,
 // P3/P4 0300+) para não colidir; a ordem de aplicação é sempre pelo número.
 import fundacao from './0001_fundacao.ts';
+import financeiro from './0200_financeiro.ts';
 
 export interface Migration {
   version: number;
@@ -9,4 +10,4 @@ export interface Migration {
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [fundacao];
+export const MIGRATIONS: readonly Migration[] = [fundacao, financeiro];
