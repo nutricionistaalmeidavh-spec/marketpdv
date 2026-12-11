@@ -17,7 +17,8 @@
     "screenshot:gestao": "node e2e/gestao.mjs",
     "e2e:auth": "node e2e/auth-flow.mjs",
     "dist:win": "npm run build && electron-builder --win nsis",
-    "desktop:server": "vite build && MARKETPDV_SERVER=1 electron ."
+    "desktop:server": "vite build && MARKETPDV_SERVER=1 electron .",
+    "e2e:gestao-online": "node e2e/gestao-online.mjs"
   },
   "engines": {
     "node": ">=22"
