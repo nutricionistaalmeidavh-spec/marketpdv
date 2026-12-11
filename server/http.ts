@@ -24,6 +24,7 @@ import {
 import { executeCommand, listCommands } from './commands.ts';
 import './commands/index.ts';
 import './routes/index.ts';
+import { serveStatic } from './static.ts';
 import { findRoute, type Route, type RouteContext } from './routes.ts';
 
 export { registerRoute, type Route, type RouteContext } from './routes.ts';
@@ -85,6 +86,8 @@ export interface LocalServerOptions {
   port?: number;
   /** Para testes: relógio controlado. */
   now?: () => number;
+  /** Pasta do build da tela (dist/) para o app instalado; sem ela, só a API. */
+  staticDir?: string;
 }
 
 export function createLocalServer(opts: LocalServerOptions): Server {
@@ -135,6 +138,7 @@ export function createLocalServer(opts: LocalServerOptions): Server {
         },
       };
       const route = builtin.get(req.method + ' ' + url.pathname) ?? findRoute(req.method ?? '', url.pathname);
+      if (!route && req.method === 'GET' && opts.staticDir && !url.pathname.startsWith('/api/') && serveStatic(opts.staticDir, url.pathname, res)) return;
       if (!route) throw new AppError(404, 'Não encontrado');
       if (!route.public && !user) throw new AppError(401, 'Entre no MarketPDV');
       if (route.permission && !can(user, route.permission)) throw new AppError(403, 'Seu perfil não permite esta operação');

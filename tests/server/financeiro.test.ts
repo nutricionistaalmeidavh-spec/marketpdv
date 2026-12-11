@@ -45,7 +45,7 @@ test('comandos do financeiro gravam no SQLite e respeitam regras e idempotência
   executeCommand(db, gil, cmd('finance.ruleSave', { id: 'aluguel', name: 'Aluguel', kind: 'pagar', category: 'operacional', party: '', amount: 450000, start: '2026-12-05', competence: '2026-12-05', costCenter: '' }));
   const g = executeCommand(db, gil, cmd('finance.recurrenceGenerate', { until: '2027-01-31' })).result as { generated: number };
   assert.ok(g.generated >= 1);
-  assert.equal(executeCommand(db, gil, cmd('finance.recurrenceGenerate', { until: '2027-01-31' })).result.generated, 0);
+  assert.equal((executeCommand(db, gil, cmd('finance.recurrenceGenerate', { until: '2027-01-31' })).result as { generated: number }).generated, 0);
 });
 
 test('OFX importado no banco, reimportação não duplica e conciliação dá baixa', () => {

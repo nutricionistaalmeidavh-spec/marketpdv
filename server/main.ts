@@ -10,7 +10,8 @@ mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const dbPath = join(dataDir, 'marketpdv.db');
 // Atualização com migrations novas: guarda uma cópia antes de mexer no esquema.
 const db = openDb(dbPath, { beforeMigrate: backupBeforeMigrate(backupDirOf(dataDir)) });
-const server = createLocalServer({ db, dbPath, dataDir });
+// MARKETPDV_STATIC (app instalado): também serve a tela de dist/.
+const server = createLocalServer({ db, dbPath, dataDir, staticDir: process.env.MARKETPDV_STATIC || undefined });
 const port = await listen(server, Number(process.env.MARKETPDV_PORT || 4317));
 console.log(`MarketPDV servidor local em http://127.0.0.1:${port} (dados: ${dataDir})`);
 
