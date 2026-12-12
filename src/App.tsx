@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banknote, Barcode, Bell, Calendar, ChartNoAxesColumn, Check, ChevronDown, Clock, CreditCard,
   Diamond, Keyboard, LayoutGrid, List, Minus, Package, Pause, Plus, Printer, ScanLine, Search,
@@ -95,8 +95,11 @@ export default function App() {
   const [promotions,setPromotions]=useState<PromoRule[]>([]);
   const [ready,setReady]=useState(!session.online);
   const [settings,setSettings]=useState<PaymentSettings>(()=>session.online?{...loadPaymentSettings(),pix:null,applyFees:false}:loadPaymentSettings());
+  const reloadBusy=useRef(false),reloadAgain=useRef(false);
   const reload = useCallback(async()=>{
     if(!session.online)return;
+    if(reloadBusy.current){reloadAgain.current=true;return;}
+    reloadBusy.current=true;
     try {
       const [p,c,promo,config]=await Promise.all([
         api.get<{products:CatalogProduct[]}>('/api/products'),
@@ -104,10 +107,11 @@ export default function App() {
         api.get<{promotions:PromoRule[]}>('/api/promotions'),
         api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean}>('/api/checkout-settings')
       ]);
-      setRealCatalog(p.products);setRealCustomers(c.customers.filter(x=>x.active));setPromotions(promo.promotions);setSettings(s=>({...s,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point}));setReady(true);
+      setRealCatalog(old=>sameData(old,p.products));setRealCustomers(old=>sameData(old,c.customers.filter(x=>x.active)));setPromotions(old=>sameData(old,promo.promotions));setSettings(s=>sameData(s,{...s,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point}));setReady(true);
     } catch(e) {setReady(false);setToast((e as Error).message);}
+    finally{reloadBusy.current=false;if(reloadAgain.current){reloadAgain.current=false;void reload();}}
   },[session.online]);
-  useEffect(()=>{if(!session.online)return;void reload();const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:()=>void reload()});const t=setInterval(()=>void reload(),30000);return()=>{rt.stop();clearInterval(t);}},[reload,session.online]);
+  useEffect(()=>{if(!session.online)return;void reload();const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:topics=>{if(topics==='tudo'||topics.some(t=>t==='produtos'||t==='precos'))void reload()}});const t=setInterval(()=>void reload(),30000);return()=>{rt.stop();clearInterval(t);}},[reload,session.online]);
   const PRODUCTS = useMemo<Product[]>(()=>session.online?realCatalog.filter(p=>p.active).map((p,i)=>({id:p.id,ean:p.eans[0]??'',eans:p.eans,code:p.code,name:p.name,detail:p.detail,category:p.category,price:p.price,unit:p.unit,salesRank:i})):DEMO_PRODUCTS,[session.online,realCatalog]);
   const CATALOG_BY_ID = useMemo(()=>new Map(PRODUCTS.map(p=>[p.id,p])),[PRODUCTS]);
   const CATEGORIES = useMemo(()=>session.online?[...new Set(PRODUCTS.map(p=>p.category))].sort().map(id=>({id,label:DEMO_CATEGORIES.find(c=>c.id===id)?.label??id})):DEMO_CATEGORIES,[session.online,PRODUCTS]);
@@ -124,6 +128,8 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('mais-vendidos');
   const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [visibleCount,setVisibleCount]=useState(80);
+  useEffect(()=>setVisibleCount(80),[category,query,sort]);
   const [ean, setEan] = useState('');
   const [eanError, setEanError] = useState<string | null>(null);
   const [method, setMethod] = useState<PaymentMethod>('dinheiro');
@@ -197,7 +203,7 @@ export default function App() {
   }, [sale,CATALOG_BY_ID,promotions,session.online,now]);
   const products = useMemo(() => filterProducts(PRODUCTS, { category, query, sort }), [category, query, sort, PRODUCTS]);
 
-  const updateSale = (fn: (s: Sale) => Sale) => setState((st) => ({ ...st, sale: fn(st.sale) }));
+  const updateSale = useCallback((fn: (s: Sale) => Sale) => setState(st=>{const next=fn(st.sale);return next===st.sale?st:{...st,sale:next};}),[]);
 
   function resetDiscountInputs() {
     setDiscountMode('value');
@@ -208,11 +214,10 @@ export default function App() {
     return { ...st, ...extra, sale: newSale(st.nextNumber), nextNumber: st.nextNumber + 1 };
   }
 
-  function addProduct(id: string) {
+  const addProduct=useCallback((id:string)=>{
     const p=CATALOG_BY_ID.get(id);if(p?.unit==='kg'){setWeigh(p);return;}
-    updateSale((s) => addItem(s, id));
-    focusScanner();
-  }
+    updateSale(s=>addItem(s,id));focusScanner();
+  },[CATALOG_BY_ID,updateSale,focusScanner]);
 
   function submitEan(e: React.FormEvent) {
     e.preventDefault();
@@ -544,21 +549,8 @@ export default function App() {
             </div>
           ) : (
             <div className={view === 'grid' ? 'grid' : 'rows'}>
-              {products.map((p) => (
-                <article key={p.id} className="card">
-                  <ProductArt category={p.category} size={view === 'grid' ? 64 : 36} />
-                  <div className="card-info">
-                    <h4>{p.name}</h4>
-                    <span className="muted">{p.detail}</span>
-                  </div>
-                  <div className="card-foot">
-                    <strong className="price">{formatBRL(p.price)}</strong>
-                    <button className="add-btn" aria-label={`Adicionar ${p.name}`} onClick={() => addProduct(p.id)}>
-                      <Plus size={16} strokeWidth={3} />
-                    </button>
-                  </div>
-                </article>
-              ))}
+              {products.slice(0,visibleCount).map(p=><ProductCard key={p.id} product={p} view={view} add={addProduct}/>)}
+              {products.length>visibleCount&&<button className="btn catalog-more" onClick={()=>setVisibleCount(n=>n+80)}>Mostrar mais {Math.min(80,products.length-visibleCount)} de {products.length-visibleCount}</button>}
             </div>
           )}
         </section>
@@ -852,3 +844,6 @@ function ReceiptView({ r }: { r: Receipt }) {
     </div>
   );
 }
+
+function sameData<T>(old:T,next:T):T{return JSON.stringify(old)===JSON.stringify(next)?old:next;}
+const ProductCard=memo(function ProductCard({product:p,view,add}:{product:Product,view:'grid'|'list',add:(id:string)=>void}){return <article className="card"><ProductArt category={p.category} size={view==='grid'?64:36}/><div className="card-info"><h4>{p.name}</h4><span className="muted">{p.detail}</span></div><div className="card-foot"><strong className="price">{formatBRL(p.price)}{p.unit==='kg'&&<small> / kg</small>}</strong><button className="add-btn" aria-label={`Adicionar ${p.name}`} onClick={()=>add(p.id)}><Plus size={16} strokeWidth={3}/></button></div></article>});
