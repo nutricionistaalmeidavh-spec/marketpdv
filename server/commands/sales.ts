@@ -1,5 +1,6 @@
 // Venda: gravada de uma vez, imutável, com número sequencial persistido.
 // O catálogo no servidor chega no P1; por enquanto o cliente manda o retrato do item (nome, preço).
+import {checkCheckoutPix,consumeCheckoutPix} from '../modules/pagamentos/checkout-pix.ts';
 import {enqueueReceipt} from '../modules/peripherals/runtime.ts';
 import { randomUUID } from 'node:crypto';
 import { registerCommand } from '../commands.ts';
@@ -111,6 +112,7 @@ registerCommand<SaleInput, SaleSummary>({
       : null,
   run: ({ db, user, now, commandId, approvedBy }, s) => {
     check(getLicense().status().usable,'Licença indisponível; regularize em Gestão > Licença');
+    checkCheckoutPix(db,user.id,commandId,s.payments.filter(p=>p.method==='pix').reduce((n,p)=>n+p.amount,0));
     const {products}=verifyCatalog(db,s,now);
     const stock=loadStock(db,products.map(p=>p.id));
     const t = saleTotals(s);
@@ -140,6 +142,7 @@ registerCommand<SaleInput, SaleSummary>({
       lancarComissaoVenda(db,{saleId:id,sellerId:seller,itens:products.map((p,n)=>({category:p.category,netCents:gross[n]-discounts[n]})),now});
     }
     enqueueReceipt(db,id,{store:{name:'MarketPDV'},number,at:new Date(now),operator:user.name,customer:s.customer??undefined,lines:s.items.map((i,n)=>({name:[products[n].name,products[n].detail].filter(Boolean).join(' '),qty:i.qty,unit:products[n].unit,price:i.unitPrice,total:lineTotal(i.unitPrice,i.qty)})),subtotal:t.subtotal,discount:s.discount,total:t.total,payments:s.payments.map(p=>({label:p.method,amount:p.amount})),change:t.change,fiadoDue:s.fiado?.due},now);
+    consumeCheckoutPix(db,commandId,id);
     return { id, number, total: t.total, change: t.change, createdAt: now, shortages };
   },
   entity: (_s, r) => 'venda:' + r.number,

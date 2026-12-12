@@ -11,6 +11,7 @@ import { resumoComissoes } from '../modules/comissoes/comissao.ts';
 import { aiSettings, commissionEntries, listSellers, paymentSettings } from '../commands/diferenciais.ts';
 import { ask } from '../modules/ia/assistente.ts';
 import { createAnthropicProvider } from '../modules/ia/anthropic.ts';
+import {createCheckoutPix,pollCheckoutPix,dynamicEnabled} from '../modules/pagamentos/checkout-pix.ts';
 import { paymentRuntime } from '../modules/pagamentos/runtime.ts';
 import { AppError } from '../errors.ts';
 
@@ -90,10 +91,11 @@ registerRoute({
   method: 'POST',
   path: '/api/pix/cobranca',
   permission: 'sale',
-  handler: async ({ db, body }) => {
+  handler: async ({ db, body,user }) => {
     const b = body as { saleId?: unknown; amountCents?: unknown };
     check(typeof b.saleId === 'string' && b.saleId.length <= 64, 'Venda inválida');
     check(Number.isSafeInteger(b.amountCents) && (b.amountCents as number) > 0, 'Valor inválido');
+    if(dynamicEnabled(db))return createCheckoutPix(db,user!.id,b.saleId,b.amountCents as number);
     const pix = paymentRuntime(db).pix;
     check(pix, 'Pix não configurado');
     return pix.create(b.saleId, b.amountCents as number);
@@ -103,7 +105,9 @@ registerRoute({
   method: 'GET',
   path: '/api/pix/cobranca',
   permission: 'sale',
-  handler: async ({ db, url }) => {
+  handler: async ({ db, url,user }) => {
+    const id=url.searchParams.get('venda')??'';
+    if(dynamicEnabled(db)||db.prepare('SELECT 1 FROM checkout_pix WHERE id=?').get(id))return pollCheckoutPix(db,user!.id,id);
     const pix = paymentRuntime(db).pix;
     check(pix, 'Pix não configurado');
     return pix.poll(url.searchParams.get('venda') ?? '');
@@ -160,4 +164,4 @@ registerRoute({
 });
 
 // Configuração pública ao operador: nunca expõe credenciais do PSP.
-registerRoute({method:'GET',path:'/api/checkout-settings',permission:'sale',handler:({db})=>({pix:paymentSettings(db).pix})});
+registerRoute({method:'GET',path:'/api/checkout-settings',permission:'sale',handler:({db})=>({pix:paymentSettings(db).pix,pixDynamic:dynamicEnabled(db)})});

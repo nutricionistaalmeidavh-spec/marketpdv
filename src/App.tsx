@@ -102,9 +102,9 @@ export default function App() {
         api.get<{products:CatalogProduct[]}>('/api/products'),
         api.get<{customers:Customer[]}>('/api/customers').catch(()=>({customers:[]})),
         api.get<{promotions:PromoRule[]}>('/api/promotions'),
-        api.get<{pix:PaymentSettings['pix']}>('/api/checkout-settings')
+        api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean}>('/api/checkout-settings')
       ]);
-      setRealCatalog(p.products);setRealCustomers(c.customers.filter(x=>x.active));setPromotions(promo.promotions);setSettings(s=>({...s,pix:config.pix}));setReady(true);
+      setRealCatalog(p.products);setRealCustomers(c.customers.filter(x=>x.active));setPromotions(promo.promotions);setSettings(s=>({...s,pix:config.pix,pixDynamic:config.pixDynamic}));setReady(true);
     } catch(e) {setReady(false);setToast((e as Error).message);}
   },[session.online]);
   useEffect(()=>{if(!session.online)return;void reload();const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:()=>void reload()});const t=setInterval(()=>void reload(),30000);return()=>{rt.stop();clearInterval(t);}},[reload,session.online]);
@@ -114,6 +114,7 @@ export default function App() {
   // Um commandId por venda em pagamento: repetir após falha de rede não duplica a venda.
   const saleCommandId = useRef<{ number: number; id: string } | null>(null);
   const finalizing = useRef(false);
+  const [checkoutId,setCheckoutId]=useState<string|undefined>();
   const [recovering,setRecovering]=useState(false);
   const { sale, suspended, lastReceipt } = state;
   const customers = session.online?['Consumidor final',...realCustomers.map(c=>c.name)]:state.customers;
@@ -254,10 +255,12 @@ export default function App() {
     if (m) setMethod(m);
     if (needsShift) { setToast('Abra o caixa antes de vender'); return; }
     if (!hasItems) { setToast('Adicione itens antes de receber o pagamento'); return; }
+    if(session.online){const key=storageKey+':pending';let old:{number:number,id:string}|null=null;try{old=JSON.parse(localStorage.getItem(key)??'null')}catch{};if(old&&old.number!==sale.number){setToast('Confira a venda pendente antes de iniciar outra');return;}const current=old??{number:sale.number,id:newCommandId()};saleCommandId.current=current;localStorage.setItem(key,JSON.stringify(current));setCheckoutId(current.id);}
     setModal('pay');
   }
 
   function suspendSale() {
+    if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Finalize ou confira a venda pendente antes de suspender');return;}
     if (!hasItems) { setToast('Não há itens para suspender'); return; }
     setState((st) => startNextSale(st, { suspended: [...st.suspended, st.sale] }));
     resetDiscountInputs();
@@ -283,6 +286,7 @@ export default function App() {
   }
 
   function confirmCancel() {
+    if(session.online&&localStorage.getItem(storageKey+':pending')){setModal(null);setToast('Confira o pagamento pendente antes de cancelar');return;}
     setState((st) => ({ ...st, sale: { ...newSale(st.sale.number) } }));
     resetDiscountInputs();
     setModal(null);
@@ -325,7 +329,7 @@ export default function App() {
         }
         return null;
       }
-      if(e instanceof ApiError && e.status>=400 && e.status<500 && e.status!==409){saleCommandId.current=null;localStorage.removeItem(pendingKey);}
+      if(!settings.pixDynamic && e instanceof ApiError && e.status>=400 && e.status<500 && e.status!==409){saleCommandId.current=null;localStorage.removeItem(pendingKey);}
       setToast(e instanceof Error ? e.message : 'Não foi possível gravar a venda');
       return null;
     }
@@ -687,6 +691,7 @@ export default function App() {
       {weigh&&<WeightDialog product={weigh} onClose={()=>setWeigh(null)} onAdd={q=>{updateSale(s=>addItem(s,weigh.id,q));setWeigh(null);focusScanner();}}/>}
       {modal === 'pay' && (
         <PaymentDialog
+          checkoutId={checkoutId}
           total={totals.total}
           initialMethod={method}
           customer={sale.customer}

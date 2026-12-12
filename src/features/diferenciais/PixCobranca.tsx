@@ -9,7 +9,7 @@ interface Charge {
   saleId: string;
   amountCents: number;
   payload: string;
-  status: 'pendente' | 'pago' | 'expirado' | 'cancelado';
+  status: 'iniciando' | 'pendente' | 'pago' | 'expirado' | 'cancelado';
   reason?: string;
 }
 const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -27,12 +27,13 @@ export function PixCobranca({ saleId, amountCents, onPaid, onManualConfirm }: { 
   useEffect(() => {
     api.post<Charge>('/api/pix/cobranca', { saleId, amountCents }).then(async (r) => {
       setC(r);
-      setQr(await QRCode.toDataURL(r.payload, { margin: 1, width: 260 }));
+      if(r.payload)setQr(await QRCode.toDataURL(r.payload, { margin: 1, width: 260 }));
+      if(r.status==='pago')onPaid();
     }).catch((e: Error) => setError(e.message));
   }, [saleId, amountCents]);
 
   useEffect(() => {
-    if (!c || c.mode !== 'dinamico' || c.status !== 'pendente') return;
+    if (!c || c.mode !== 'dinamico' || !['pendente','expirado','iniciando'].includes(c.status)) return;
     const t = setInterval(() => {
       api.get<Charge>(`/api/pix/cobranca?venda=${encodeURIComponent(saleId)}`).then((r) => {
         setC(r);
@@ -42,7 +43,7 @@ export function PixCobranca({ saleId, amountCents, onPaid, onManualConfirm }: { 
     return () => clearInterval(t);
   }, [c, saleId, onPaid]);
 
-  if (error) return <p className="pn-error">{error}</p>;
+  if(error)return <div><p className="pn-error">{error}</p><button className="pn-btn" onClick={()=>{setError(null);api.post<Charge>('/api/pix/cobranca',{saleId,amountCents}).then(async r=>{setC(r);if(r.payload)setQr(await QRCode.toDataURL(r.payload,{margin:1,width:260}));if(r.status==='pago')onPaid()}).catch(e=>setError(e.message))}}>Consultar / repetir mesma cobrança</button></div>;
   if (!c) return <p className="muted">Gerando QR…</p>;
   return (
     <div className="pn-pix">

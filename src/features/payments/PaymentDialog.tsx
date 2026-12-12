@@ -5,6 +5,7 @@ import { formatBRL, parseBRL } from '../../domain/money.ts';
 import { addDays, localDate } from '../shared/rules.ts';
 import { METHOD_LABEL, type PayMethod } from '../cash/shift.ts';
 import { checkout, remaining, type CheckoutResult, type PaymentRow } from './checkout.ts';
+import {PixCobranca} from '../diferenciais/PixCobranca.tsx';
 import { PixQr } from './PixQr.tsx';
 import type { PaymentSettings } from './settings.ts';
 
@@ -12,6 +13,7 @@ const ICON: Record<PayMethod, typeof Banknote> = { dinheiro: Banknote, credito: 
 const ORDER: PayMethod[] = ['dinheiro', 'debito', 'credito', 'pix', 'fiado'];
 
 export interface PaymentDialogProps {
+  checkoutId?:string;
   total: number;
   initialMethod: PayMethod;
   customer: string;
@@ -24,7 +26,7 @@ export interface PaymentDialogProps {
  * Pagamento misto: o operador lança uma ou mais formas (dinheiro, débito, crédito à vista ou
  * parcelado, Pix com QR, fiado) até zerar o restante. Troco só sobre a parte em dinheiro.
  */
-export function PaymentDialog({ total, initialMethod, customer, settings, onClose, onConfirm }: PaymentDialogProps) {
+export function PaymentDialog({ checkoutId,total, initialMethod, customer, settings, onClose, onConfirm }: PaymentDialogProps) {
   const [rows, setRows] = useState<PaymentRow[]>([]);
   const [method, setMethod] = useState<PayMethod>(initialMethod);
   const [amountText, setAmountText] = useState('');
@@ -32,6 +34,8 @@ export function PaymentDialog({ total, initialMethod, customer, settings, onClos
   const [installments, setInstallments] = useState(1);
   const [due, setDue] = useState(() => addDays(localDate(Date.now()), settings.fiadoDays));
   const [busy, setBusy] = useState(false);
+  const [pixConfirmed,setPixConfirmed]=useState(0);
+  const [charge,setCharge]=useState<number|null>(null);
 
   const left = remaining(total, rows);
   const typed = amountText.trim() ? parseBRL(amountText) : left;
@@ -89,7 +93,7 @@ export function PaymentDialog({ total, initialMethod, customer, settings, onClos
   const pixAmount = quick ? (method === 'pix' ? total : 0) : rows.filter((r) => r.method === 'pix').reduce((n, r) => n + r.amount, 0);
 
   async function confirm() {
-    if (!ok || busy) return;
+    if (!ok || busy || (pixAmount>0 && pixConfirmed!==pixAmount && settings.pix)) return;
     setBusy(true);
     try{await onConfirm(ok);}finally{setBusy(false);}
   }
@@ -98,10 +102,10 @@ export function PaymentDialog({ total, initialMethod, customer, settings, onClos
     <Modal
       title="Receber pagamento"
       width={560}
-      onClose={onClose}
+      onClose={()=>{if(!busy)onClose()}}
       footer={<>
         <button className="btn" onClick={onClose}>Voltar</button>
-        <button className="btn primary" disabled={!ok || busy} onClick={confirm} data-testid="confirmar-pagamento">
+        <button className="btn primary" disabled={!ok || busy || (pixAmount>0 && !!settings.pix && pixConfirmed!==pixAmount)} onClick={confirm} data-testid="confirmar-pagamento">
           <Check size={16} />Confirmar e finalizar
         </button>
       </>}
@@ -171,7 +175,11 @@ export function PaymentDialog({ total, initialMethod, customer, settings, onClos
         </div>
       )}
 
-      {pixAmount > 0 && settings.pix && <PixQr config={settings.pix} amount={pixAmount} />}
+      {pixAmount>0&&settings.pix&&settings.pixDynamic&&checkoutId&&<>
+        {charge===null?<button className="btn" onClick={()=>setCharge(pixAmount)}>Gerar cobrança Pix</button>:<PixCobranca key={checkoutId} saleId={checkoutId} amountCents={charge} onPaid={()=>setPixConfirmed(charge)} onManualConfirm={()=>{}}/>}
+        {charge!==null&&charge!==pixAmount&&<p role="alert">O valor do Pix mudou. Restabeleça o valor da cobrança original.</p>}
+      </>}
+      {pixAmount>0&&settings.pix&&!settings.pixDynamic&&<><PixQr config={settings.pix} amount={pixAmount}/><label><input type="checkbox" checked={pixConfirmed===pixAmount} onChange={e=>setPixConfirmed(e.target.checked?pixAmount:0)}/> Conferi o Pix no banco</label></>}
       {pixAmount > 0 && !settings.pix && <p className="field-error">Cadastre a chave Pix da loja em Configurações.</p>}
 
       {showFiado && (
