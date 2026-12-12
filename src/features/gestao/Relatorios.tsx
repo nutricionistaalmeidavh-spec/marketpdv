@@ -9,10 +9,13 @@ import { buildDatasets, SECTION_LABEL, SECTIONS, type Dataset, type Section as S
 import type { SaleRecord } from '../relatorios/tipos.ts';
 import { Empty, pct, Section } from './ui.tsx';
 
+import {basketAnalysis} from '../relatorios/basket.ts';
+
 type View = 'produtos' | 'categorias' | 'operadores' | 'pagamentos';
 
 export function Relatorios({ sales, accounts, period, onExported, notify }: { sales: SaleRecord[]; accounts: Account[]; period: Period; onExported: () => void; notify: (msg: string, error?: boolean) => void }) {
   const r = useMemo(() => salesReport(sales, period), [sales, period]);
+  const basket=useMemo(()=>basketAnalysis(sales,period),[sales,period]);
   const [view, setView] = useState<View>('produtos');
   const [abc, setAbc] = useState<'' | 'A' | 'B' | 'C'>('');
   const [sections, setSections] = useState<Sec[]>([...SECTIONS]);
@@ -128,6 +131,11 @@ export function Relatorios({ sales, accounts, period, onExported, notify }: { sa
             </tbody>
           </table>
         )}
+      </Section>
+      <Section title="Produtos comprados juntos" className="span-3">
+        <p className="muted">Até 50 produtos mais frequentes e 20 pares presentes em pelo menos dois cupons. Exclui cancelamentos e devoluções integrais. Base: {basket.receipts} cupons.</p>
+        {basket.rows.length?<div className="table-wrap"><table className="table"><thead><tr><th>Produto A</th><th>Produto B</th><th>Cupons juntos</th><th>Participação</th><th>Lift</th></tr></thead><tbody>{basket.rows.map(p=><tr key={JSON.stringify([p.a,p.b])}><td>{p.aName}</td><td>{p.bName}</td><td>{p.count}</td><td>{pct(p.support)}</td><td>{p.lift.toFixed(2)}×</td></tr>)}</tbody></table></div>:<Empty>Sem pares recorrentes no período.</Empty>}
+        <p className="muted">Lift acima de 1 indica associação positiva, não causalidade.</p>
       </Section>
     </div>
   );
