@@ -7,7 +7,7 @@ import {Form,Field,Status,useResource,useRun,id,str,num,milli,cents} from './ope
 
 export function Promotions(){
  const a=useResource<{promotions:PromoRule[]}>('/api/promotions'),p=useResource<{products:CatalogProduct[]}>('/api/products'),r=useRun(a.reload);
- const [draft,setDraft]=useState(id),[kind,setKind]=useState<PromoKind>('quantidade'),[count,setCount]=useState(2),[edit,setEdit]=useState<PromoRule|null>(null);
+ const [draft,setDraft]=useState<string>(id),[kind,setKind]=useState<PromoKind>('quantidade'),[count,setCount]=useState(2),[edit,setEdit]=useState<PromoRule|null>(null);
  const products=p.value?.products??[];
  const reset=()=>{setEdit(null);setDraft(id());setKind('quantidade');setCount(2);};
  return <><Section title="Promoções e combos"><Form key={draft} r={r} onSubmit={async d=>{
