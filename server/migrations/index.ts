@@ -3,6 +3,7 @@
 // P3/P4 0300+) para não colidir; a ordem de aplicação é sempre pelo número.
 import fundacao from './0001_fundacao.ts';
 import vendas from './0002_vendas.ts';
+import operacao from './0100_operacao.ts';
 import rede from './0300_rede.ts';
 import comissoes from './0310_comissoes.ts';
 import financeiro from './0200_financeiro.ts';
@@ -13,4 +14,4 @@ export interface Migration {
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, rede, comissoes, financeiro];
+export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes];

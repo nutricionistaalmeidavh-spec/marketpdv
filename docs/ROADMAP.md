@@ -34,41 +34,41 @@ Convenções:
 **Caixa e turno**
 | | Item | Origem |
 |---|---|---|
-| [ ] | Abertura e fechamento de turno por operador; suprimento, sangria, contagem por cédula, fechamento cego com diferença | `server/finance.js`, `server/cash-context.js` |
-| [ ] | Pagamento misto (dinheiro + cartão + Pix na mesma venda) | `src/checkout-model.js` |
-| [ ] | Pix estático com QR Code e copia e cola, confirmação manual | `src/pix.js`, `src/pix-dialog.js` |
-| [ ] | Cartão crédito/débito, parcelado 2–12x, taxa fixa ou percentual | `server/card-forecast.js` |
-| [ ] | Fiado para cliente cadastrado, com vencimento e conta a receber | `src/checkout-model.js` |
-| [ ] | Cancelamento com motivo; devolução e troca de venda concluída | `server/sales-returns.js`, `src/returns-model.js` |
-| [ ] | Caixa rápido: favoritos por operador, desfazer último item, cadastro rápido autorizado | `src/cashier-quick.js` |
-| [ ] | Vários caixas na mesma loja (terminais na LAN com conta própria) | `test/multi-cash*.test.js` |
+| [x] | Abertura e fechamento de turno por operador; suprimento, sangria, contagem por cédula, fechamento cego com diferença | `server/finance.js`, `server/cash-context.js` |
+| [x] | Pagamento misto (dinheiro + cartão + Pix na mesma venda) | `src/checkout-model.js` |
+| [x] | Pix estático com QR Code e copia e cola, confirmação manual | `src/pix.js`, `src/pix-dialog.js` |
+| [x] | Cartão crédito/débito, parcelado 2–12x, taxa fixa ou percentual | `server/card-forecast.js` |
+| [x] | Fiado para cliente cadastrado, com vencimento e conta a receber | `src/checkout-model.js` |
+| [ ] | Cancelamento com motivo; devolução e troca de venda concluída _(parcial: regras e estorno no turno prontos; tela de devolução pendente)_ | `server/sales-returns.js`, `src/returns-model.js` |
+| [ ] | Caixa rápido: favoritos por operador, desfazer último item, cadastro rápido autorizado _(parcial: regras prontas; tela pendente)_ | `src/cashier-quick.js` |
+| [x] | Vários caixas na mesma loja (terminais na LAN com conta própria) | `test/multi-cash*.test.js` |
 
 **Produtos e estoque**
 | | Item | Origem |
 |---|---|---|
-| [ ] | Cadastro de produtos: código interno e EAN (vários por produto), categoria, preço, custo, unidade (un/kg), ativo | `src/catalogo.js` |
-| [ ] | Variantes (tamanho, sabor) com SKU e estoque próprios | `server/domain.js` |
-| [ ] | Importação em massa CSV/XLSX com prévia e erro por linha; exportação | `server/spreadsheets.js` |
-| [ ] | Estoque por movimentos: entrada com custo médio, saída, ajuste, perda; baixa fora da transação da venda | `server/stock-logistics.js` |
-| [ ] | Lotes com validade e venda por FEFO; alerta de vencimento e estoque mínimo | `src/lotes.js` |
-| [ ] | Compras e fornecedores: pedido, recebimento parcial, devolução, conta a pagar | `server/purchases.js` |
-| [ ] | Promoções: preço por quantidade, kits, dias e horários | `src/promotions.js` |
+| [x] | Cadastro de produtos: código interno e EAN (vários por produto), categoria, preço, custo, unidade (un/kg), ativo | `src/catalogo.js` |
+| [ ] | Variantes (tamanho, sabor) com SKU e estoque próprios _(parcial: variante como produto filho com SKU/estoque próprio; tela pendente)_ | `server/domain.js` |
+| [ ] | Importação em massa CSV/XLSX com prévia e erro por linha; exportação _(parcial: CSV pronto; XLSX: salvar como CSV)_ | `server/spreadsheets.js` |
+| [x] | Estoque por movimentos: entrada com custo médio, saída, ajuste, perda; baixa fora da transação da venda | `server/stock-logistics.js` |
+| [x] | Lotes com validade e venda por FEFO; alerta de vencimento e estoque mínimo | `src/lotes.js` |
+| [x] | Compras e fornecedores: pedido, recebimento parcial, devolução, conta a pagar | `server/purchases.js` |
+| [x] | Promoções: preço por quantidade, kits, dias e horários | `src/promotions.js` |
 
 **Periféricos**
 | | Item | Origem |
 |---|---|---|
-| [ ] | Leitor de código de barras (HID) e câmera | `src/barcode.js` |
-| [ ] | Impressão do cupom não fiscal: ESC/POS por TCP, USB (spooler RAW) e serial, 58/80 mm; fila com reenvio conferido | `server/peripherals`, `server/hardware.js` |
-| [ ] | Gaveta de dinheiro (pulso ESC/POS) | `server/peripherals` |
-| [ ] | Balança (Toledo, Filizola, genérica) com duas leituras estáveis | `server/peripherals` |
-| [ ] | Etiqueta de balança EAN-13 com peso ou preço embutido; etiquetas de gôndola | `src/labels.js` |
+| [ ] | Leitor de código de barras (HID) e câmera _(parcial: HID já funciona; câmera pendente (P3))_ | `src/barcode.js` |
+| [ ] | Impressão do cupom não fiscal: ESC/POS por TCP, USB (spooler RAW) e serial, 58/80 mm; fila com reenvio conferido _(parcial: layout 58/80 mm, transportes e fila testados; ligar à venda e tela de impressoras pendente)_ | `server/peripherals`, `server/hardware.js` |
+| [ ] | Gaveta de dinheiro (pulso ESC/POS) _(parcial: pulso ESC/POS pronto; botão e disparo na venda em dinheiro pendentes)_ | `server/peripherals` |
+| [ ] | Balança (Toledo, Filizola, genérica) com duas leituras estáveis _(parcial: leitura dos quadros e duas leituras estáveis prontas; captura pela porta serial pendente)_ | `server/peripherals` |
+| [ ] | Etiqueta de balança EAN-13 com peso ou preço embutido; etiquetas de gôndola _(parcial: etiqueta de balança pronta; gôndola pendente)_ | `src/labels.js` |
 | [H] | Homologar cada impressora, gaveta, balança e leitor em equipamento real | |
 
 **Clientes**
 | | Item | Origem |
 |---|---|---|
-| [ ] | Cadastro de clientes com CPF opcional, telefone e endereços; histórico de compras | `server/customers.js` |
-| [ ] | Cupom por texto ou WhatsApp (envio manual, sem API) | `src/comandas.js` |
+| [ ] | Cadastro de clientes com CPF opcional, telefone e endereços; histórico de compras _(parcial: cadastro, limite de fiado e saldo; histórico/tela pendentes)_ | `server/customers.js` |
+| [ ] | Cupom por texto ou WhatsApp (envio manual, sem API) _(parcial: link WhatsApp pronto; botão no cupom pendente)_ | `src/comandas.js` |
 
 ## P2: Gestão e comercial
 

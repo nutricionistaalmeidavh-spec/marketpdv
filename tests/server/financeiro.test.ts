@@ -7,7 +7,7 @@ import { executeCommand } from '../../server/commands.ts';
 import '../../server/commands/index.ts';
 import { loadFinance } from '../../server/modules/financeiro/repo.ts';
 import { loadSales } from '../../server/modules/relatorios/vendas.ts';
-import { cmd, freshDb, makeUser, PASS, startServer } from './helpers.ts';
+import { cmd, freshDb, makeUser, openCash, PASS, startServer } from './helpers.ts';
 
 const OFX = readFileSync(new URL('../fixtures/extrato.ofx', import.meta.url), 'utf8');
 const venda = (payments: unknown[] = [{ method: 'dinheiro', amount: 6000 }]) => ({
@@ -69,6 +69,7 @@ test('vendas do caixa viram registros de relatório (troco fora do dinheiro, can
   const db = freshDb();
   const ana = makeUser(db, 'ana', 'cashier');
   const gil = makeUser(db, 'gil', 'manager');
+  openCash(db, ana);
   executeCommand(db, ana, cmd('sale.finalize', venda()));
   const r2 = executeCommand(db, ana, cmd('sale.finalize', venda([{ method: 'pix', amount: 2000 }, { method: 'dinheiro', amount: 3000 }]))).result as { id: string };
   executeCommand(db, gil, cmd('sale.cancel', { saleId: r2.id, reason: 'teste' }));
@@ -86,7 +87,9 @@ test('rotas: leitura com permissão, exportação XLSX/PDF e licença em modo li
   try {
     makeUser(srv.db, 'gil', 'manager');
     makeUser(srv.db, 'ana', 'cashier');
-    executeCommand(srv.db, makeUser(srv.db, 'bia', 'cashier'), cmd('sale.finalize', venda()));
+    const bia = makeUser(srv.db, 'bia', 'cashier');
+    openCash(srv.db, bia);
+    executeCommand(srv.db, bia, cmd('sale.finalize', venda()));
     const anon = srv.client();
     assert.equal((await anon.get('/api/licenca')).body.mode, 'livre');
     assert.equal((await anon.get('/api/financeiro')).status, 401);

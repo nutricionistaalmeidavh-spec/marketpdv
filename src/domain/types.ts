@@ -21,7 +21,7 @@ export interface CartLine {
 
 export type Discount = { kind: 'value'; cents: Cents } | { kind: 'percent'; percent: number };
 
-export type PaymentMethod = 'dinheiro' | 'cartao' | 'pix';
+export type PaymentMethod = 'dinheiro' | 'credito' | 'debito' | 'pix' | 'fiado';
 
 export interface Sale {
   number: number;

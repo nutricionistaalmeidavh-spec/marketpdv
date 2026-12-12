@@ -45,6 +45,13 @@ try {
   await page.getByTestId('total').waitFor();
   assert.ok((await page.locator('.operator').textContent()).includes('Victor Almeida'));
 
+  // P1: vender exige caixa aberto. Abre com R$ 100,00 de fundo de troco.
+  await page.getByRole('heading', { name: 'Abrir caixa' }).waitFor();
+  await page.screenshot({ path: 'docs/screenshots/abrir-caixa.png' });
+  await page.getByLabel('Fundo de troco').fill('100,00');
+  await page.getByRole('button', { name: 'Abrir caixa' }).click();
+  await page.getByRole('status').filter({ hasText: 'Caixa aberto' }).waitFor();
+
   // Venda pelo leitor de código de barras e pagamento em dinheiro.
   const scanner = page.locator('#ean');
   const ean = await page.evaluate(async () => (await import('/src/data/catalog.ts')).PRODUCTS[0].ean);
@@ -59,8 +66,47 @@ try {
   assert.equal(last.sale.number, 1);
   assert.equal(last.nextNumber, 2);
 
-  // Sair e entrar de novo.
-  await page.locator('.operator').click();
+  // P1: pagamento misto (R$ 10 no Pix com QR + restante no débito).
+  await scanner.fill(ean);
+  await scanner.press('Enter');
+  await scanner.fill(ean);
+  await scanner.press('Enter');
+  await page.keyboard.press('F10');
+  await page.getByRole('radio', { name: 'Pix' }).click();
+  await page.locator('#valor-forma').fill('10,00');
+  await page.getByRole('button', { name: 'Lançar forma de pagamento' }).click();
+  await page.getByTestId('pix-payload').waitFor();
+  await page.getByRole('radio', { name: 'Débito' }).click();
+  await page.getByRole('button', { name: 'Lançar forma de pagamento' }).click();
+  await page.screenshot({ path: 'docs/screenshots/pagamento-misto.png' });
+  await page.getByRole('button', { name: /Confirmar e finalizar/ }).click();
+  await page.getByRole('status').filter({ hasText: 'Nº 000002 finalizada' }).waitFor();
+  const second = await page.evaluate(async () => (await fetch('/api/sales/last')).json());
+  assert.deepEqual(second.sale.payments.map((p) => p.method), ['pix', 'debito']);
+
+  // P1: sangria e fechamento com contagem por cédula.
+  await page.keyboard.press('F12');
+  await page.getByRole('button', { name: 'Sangria' }).click();
+  await page.getByLabel('Valor').fill('50,00');
+  await page.getByRole('button', { name: 'Registrar' }).click();
+  await page.getByRole('status').filter({ hasText: 'Sangria de R$ 50,00' }).waitFor();
+  const cur = await page.evaluate(async () => (await fetch('/api/cash/current')).json());
+  const expected = cur.summary.expectedCash;
+  await page.keyboard.press('F12');
+  await page.getByRole('button', { name: 'Fechar caixa' }).click();
+  // conta em notas de R$ 1,00 (moeda) para bater com o esperado, menos R$ 1,00 de diferença
+  // conta tudo em moedas de 1 centavo, faltando R$ 1,00
+  await page.getByLabel('Quantidade de R$ 0,01').fill(String(expected - 100));
+  await page.screenshot({ path: 'docs/screenshots/fechar-caixa.png' });
+  await page.getByRole('button', { name: 'Fechar caixa' }).last().click();
+  await page.getByTestId('diferenca').waitFor();
+  assert.equal((await page.getByTestId('diferenca').textContent()).replace(/\s/g, ' '), '-R$ 1,00');
+  await page.screenshot({ path: 'docs/screenshots/caixa-fechado.png' });
+  await page.getByRole('button', { name: 'Concluir' }).click();
+  await page.getByRole('heading', { name: 'Abrir caixa' }).waitFor();
+
+  // Sair (caixa fechado) e entrar de novo.
+  await page.getByRole('button', { name: 'Sair' }).click();
   await page.getByRole('heading', { name: 'Entrar' }).waitFor();
   await page.screenshot({ path: 'docs/screenshots/login.png' });
   await page.getByLabel('Login').fill('victor');
