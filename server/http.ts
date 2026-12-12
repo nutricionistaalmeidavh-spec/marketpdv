@@ -167,8 +167,9 @@ export function createLocalServer(opts: LocalServerOptions): Server {
   const field = (b: unknown, k: string) =>
     b && typeof b === 'object' ? (b as Record<string, unknown>)[k] : undefined;
 
-  add({ method: 'GET', path: '/api/health', public: true, handler: () => ({ ok: true, schemaVersion: schemaVersion(db) }) });
+  add({ method: 'GET', path: '/api/health', public: true, handler: () => ({ ok: true, schemaVersion: schemaVersion(db),instance:process.env.MARKETPDV_INSTANCE||undefined }) });
 
+  add({method:'GET',path:'/api/update/readiness',public:true,handler:()=>({ready:!db.prepare("SELECT 1 FROM cash_shifts WHERE closed_at IS NULL LIMIT 1").get()&&!db.prepare("SELECT 1 FROM checkout_pix WHERE sale_id IS NULL AND status NOT IN ('cancelado') LIMIT 1").get()&&!db.prepare("SELECT 1 FROM checkout_point WHERE sale_id IS NULL AND status NOT IN ('failed','canceled','expired','refunded') LIMIT 1").get()&&!db.prepare("SELECT 1 FROM print_jobs WHERE status IN ('pendente','enviando','incerto') LIMIT 1").get()})});
   add({
     method: 'GET',
     path: '/api/auth/status',

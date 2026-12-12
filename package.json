@@ -17,7 +17,7 @@
     "screenshot:gestao": "node e2e/gestao.mjs",
     "screenshot:p3p4": "node e2e/p3p4.mjs",
     "e2e:auth": "node e2e/auth-flow.mjs",
-    "dist:win": "npm run build && electron-builder --win nsis",
+    "dist:win": "node scripts/prepare-runtime.cjs && npm run build && electron-builder --win nsis",
     "desktop:server": "vite build && MARKETPDV_SERVER=1 electron .",
     "e2e:gestao-online": "node e2e/gestao-online.mjs"
   },

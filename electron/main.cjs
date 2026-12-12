@@ -4,6 +4,7 @@
 // - Desenvolvimento sem servidor: carrega o build do Vite (dist/) direto, em modo local.
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const { spawn } = require('node:child_process');
+const {randomUUID}=require('node:crypto');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const update = require('./update.cjs');
@@ -20,14 +21,17 @@ if (!app.requestSingleInstanceLock()) app.quit();
 function nodeRuntime() {
   // Node 22 empacotado em resources/runtime (ver electron-builder.yml); em dev, o node do PATH.
   const bundled = path.join(process.resourcesPath || '', 'runtime', process.platform === 'win32' ? 'node.exe' : 'node');
-  return app.isPackaged && existsSync(bundled) ? bundled : process.env.MARKETPDV_NODE || 'node';
+  if(app.isPackaged){if(!existsSync(bundled))throw Error('Runtime local ausente. Reinstale o MarketPDV preservando os dados.');return bundled;}
+  return process.env.MARKETPDV_NODE || 'node';
 }
 
 async function startServer() {
   const dataDir = path.join(app.getPath('userData'), 'dados');
+  const instance=randomUUID();
   const env = {
     ...process.env,
     MARKETPDV_DATA: dataDir,
+    MARKETPDV_INSTANCE: instance,
     MARKETPDV_PORT: String(PORT),
     MARKETPDV_STATIC: path.join(ROOT, 'dist'),
   };
@@ -43,6 +47,8 @@ async function startServer() {
     stdio: ['ignore', 'inherit', 'inherit'],
     windowsHide: true,
   });
+  let spawnError;
+  server.on('error',e=>{spawnError=e;});
   server.on('exit', (code) => {
     if (code && !app.isQuitting) {
       dialog.showErrorBox('MarketPDV', 'O servidor local parou (código ' + code + '). Seus dados estão preservados; abra o MarketPDV de novo.');
@@ -51,10 +57,12 @@ async function startServer() {
   });
   for (let i = 0; i < 100; i++) {
     try {
-      if ((await fetch(ORIGIN + '/api/health')).ok) return;
+      const r=await fetch(ORIGIN+'/api/health',{signal:AbortSignal.timeout(1000)});if(r.ok&&(await r.json()).instance===instance)return;
     } catch {
       /* subindo */
     }
+    if(spawnError)throw spawnError;
+    if(server.exitCode!==null)throw Error('Servidor local não iniciou. Verifique a porta '+PORT);
     await new Promise((r) => setTimeout(r, 150));
   }
   throw new Error('O servidor local não respondeu.');
@@ -91,7 +99,7 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith(ORIGIN) && !url.startsWith('file://')) e.preventDefault();
+    try{const u=new URL(url);if(useServer?u.origin!==ORIGIN:u.pathname!==require('node:url').pathToFileURL(path.join(ROOT,'dist','index.html')).pathname||u.protocol!=='file:')e.preventDefault();}catch{e.preventDefault();}
   });
   if (useServer) win.loadURL(ORIGIN + '/');
   else win.loadFile(path.join(ROOT, 'dist', 'index.html'));
@@ -114,9 +122,12 @@ async function checkForUpdate(win) {
       detail: 'Feche o caixa antes de atualizar. Um backup do banco é feito automaticamente antes da nova versão mexer nos dados.',
     });
     if (response !== 0) return;
+    const canUpdate=async()=>{const r=await fetch(ORIGIN+'/api/update/readiness',{signal:AbortSignal.timeout(5000)});return r.ok&&(await r.json()).ready===true;};
+    if(!(await canUpdate())){dialog.showMessageBox(win,{type:'warning',message:'Feche os turnos e resolva pagamentos e impressões pendentes antes de atualizar.'});return;}
     const file = await update.downloadVerified(release, path.join(app.getPath('temp'), 'marketpdv-updates'));
     if (!(await update.verifyFile(file.file, file.sha256))) throw new Error('Checksum não confere');
-    shell.openPath(file.file);
+    if(!(await canUpdate())){dialog.showMessageBox(win,{type:'warning',message:'Há operações abertas. Atualização adiada.'});return;}
+    const error=await shell.openPath(file.file);if(error)throw Error(error);
     app.quit();
   } catch (e) {
     console.error('Atualização:', e.message);
