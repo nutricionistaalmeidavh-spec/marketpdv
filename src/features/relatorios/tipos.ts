@@ -23,6 +23,9 @@ export interface SaleLineRecord {
   gross: number;
   /** Custo total da linha (custo médio no momento da venda), null se o produto não tem custo. */
   cost: number | null;
+  returnedQtyMilli?:number;
+  returnedNet?:number;
+  restockedCost?:number;
 }
 
 export interface SalePayment {
@@ -47,4 +50,5 @@ export interface SaleRecord {
   payments: SalePayment[];
   /** Valor devolvido depois da venda (troca/devolução), em centavos. */
   returned?: number;
+  refundedPayments?:Partial<Record<PayMethod,number>>;
 }

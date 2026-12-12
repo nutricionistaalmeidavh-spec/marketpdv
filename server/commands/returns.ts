@@ -31,10 +31,11 @@ export function previewReturn(db:Db,saleId:string,lines:{itemId:string,qty:numbe
  if(debtAmount){const debt=db.prepare("SELECT f.*,COALESCE((SELECT SUM(amount) FROM fin_settlements WHERE account_id=f.id),0) paid FROM fin_accounts f WHERE request_id=?").get('fiado:'+saleId);check(debt&&!debt.cancelled&&Number(debt.amount)-Number(debt.paid)>=debtAmount,'Fiado já recebido: confira e regularize o estorno financeiro antes de devolver');}
  return {...p,payments};
 }
-function parse(v:unknown){const d=(v??{}) as Record<string,unknown>;check(typeof d.saleId==='string'&&d.saleId.length<=64,'Venda inválida');check(typeof d.reason==='string'&&d.reason.trim().length>=3&&d.reason.length<=500,'Informe o motivo');check(Array.isArray(d.lines)&&d.lines.length>0&&d.lines.length<=500,'Selecione itens');const lines=d.lines.map(r=>{check(r&&typeof r.itemId==='string'&&Number.isSafeInteger(r.qty)&&r.qty>0,'Item inválido');return {itemId:r.itemId as string,qty:r.qty as number,restock:r.restock===true}});return {saleId:d.saleId,reason:d.reason.trim(),lines,confirmed:d.confirmed===true};}
+function parse(v:unknown){const d=(v??{}) as Record<string,unknown>;check(typeof d.saleId==='string'&&d.saleId.length<=64,'Venda inválida');check(typeof d.reason==='string'&&d.reason.trim().length>=3&&d.reason.length<=500,'Informe o motivo');check(Array.isArray(d.lines)&&d.lines.length>0&&d.lines.length<=500,'Selecione itens');const lines=d.lines.map(r=>{check(r&&typeof r.itemId==='string'&&Number.isSafeInteger(r.qty)&&r.qty>0,'Item inválido');return {itemId:r.itemId as string,qty:r.qty as number,restock:r.restock===true}});return {saleId:d.saleId,reason:d.reason.trim(),lines,confirmed:d.confirmed===true,expectedAmount:typeof d.expectedAmount==='number'?d.expectedAmount:undefined};}
 export function runReturn(ctx:CommandContext,d:ReturnType<typeof parse>){
  const {db,user,now,commandId}=ctx;const p=previewReturn(db,d.saleId,d.lines);
  check(d.confirmed||p.payments.every(x=>x.method==='dinheiro'||x.method==='fiado'),'Confirme o estorno externo no banco ou maquininha');
+ if(d.expectedAmount!==undefined)check(d.expectedAmount===p.amount,'Valor da devolução mudou; calcule novamente');
  const prior=listReturns(db,d.saleId);
  for(const [i,x] of p.payments.entries()){
   if(x.method==='fiado'){
@@ -48,7 +49,7 @@ export function runReturn(ctx:CommandContext,d:ReturnType<typeof parse>){
  for(const line of p.lines){
    if(!line.restock)continue;
    let skip=prior.flatMap(r=>r.lines).filter(x=>x.itemId===line.itemId).reduce((n,x)=>n+x.qty,0),left=line.qty;
-   const moves=db.prepare("SELECT * FROM stock_moves WHERE ref=? AND sku=? AND kind='venda' ORDER BY id").all(d.saleId,line.sku);
+   const moves=db.prepare("SELECT * FROM stock_moves WHERE ref=? AND sku=? AND kind='venda' ORDER BY at,rowid").all(d.saleId,line.sku);
    const insert=db.prepare("INSERT INTO stock_moves(id,sku,kind,qty,unit_cost,lot_id,reason,ref,at,user_id) VALUES(?,?,'devolucao_cliente',?,?,?,?,?,?,?)");
    for(const m of moves){const qty=-Number(m.qty),used=Math.min(skip,qty);skip-=used;const take=Math.min(left,qty-used);if(take>0){insert.run(commandId+':'+String(m.id),line.sku,take,Number(m.unit_cost),m.lot_id,d.reason,d.saleId,now,user.id);left-=take;}if(!left)break;}
    check(left===0,'Movimento original de estoque não encontrado; não é possível repor automaticamente');

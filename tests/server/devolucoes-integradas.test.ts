@@ -13,7 +13,7 @@ test('devolução parcial estorna valor proporcional, repõe estoque e não dupl
  const c=cmd('sale.return',{saleId:sale.id,reason:'Produto devolvido',lines:[{itemId:'1',qty:1000,restock:true}]});
  const r=executeCommand(db,u,c).result as any;assert.equal(r.amount,900);assert.equal(executeCommand(db,u,c).replayed,true);
  assert.equal(db.prepare("SELECT SUM(qty) n FROM stock_moves WHERE sku='p'").get()?.n,3000);
- assert.equal(loadSales(db,0,Date.now()+10000)[0].returned,900);
+ const reported=loadSales(db,0,Date.now()+10000)[0];assert.equal(reported.returned,900);assert.equal(reported.lines[0].restockedCost,500);assert.equal(reported.lines[0].returnedNet,900);
  assert.throws(()=>run('sale.return',{saleId:sale.id,reason:'Excesso',lines:[{itemId:'1',qty:3000,restock:true}]}),/saldo devolvível/);
  assert.throws(()=>run('sale.cancel',{saleId:sale.id,reason:'Cancelamento indevido'}),/devolução/);
  }finally{db.close();}

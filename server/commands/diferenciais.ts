@@ -131,6 +131,7 @@ export interface PaymentSettings {
   pixDinamico: { enabled: boolean; baseUrl: string; clientId: string; clientSecret: string; cert: string; key: string; ca?: string } | null;
   tef: { provider: 'simulador' } | null;
 }
+const assertPixIdle=(db:Db)=>check(!db.prepare("SELECT 1 FROM checkout_pix WHERE sale_id IS NULL AND status NOT IN ('cancelado') LIMIT 1").get(),'Resolva cobranças Pix em andamento antes de alterar configurações');
 export const paymentSettings = (db: Db): PaymentSettings => getSetting<PaymentSettings>(db, 'pagamentos', { pix: null, pixDinamico: null, tef: null });
 
 registerCommand({
@@ -164,6 +165,7 @@ registerCommand({
     return { pix, pixDinamico, tef: d.tef == null ? null : { provider: 'simulador' as const } };
   },
   run: ({ db }, d) => {
+    assertPixIdle(db);
     setSetting(db, 'pagamentos', d);
     resetPaymentRuntime(db);
     return { pix: d.pix, pixDinamico: d.pixDinamico ? { enabled: d.pixDinamico.enabled, baseUrl: d.pixDinamico.baseUrl } : null, tef: d.tef };
@@ -201,6 +203,8 @@ registerCommand({
   auditDetail: (_d, r) => r,
 });
 
-registerCommand({action:'pagamentos.pix',permission:'settings',parse:(v)=>{try{return {pix:normalizePixConfig(obj(v).pix)};}catch(e){throw ruleError((e as Error).message);}},run:({db},d)=>{const old=paymentSettings(db);setSetting(db,'pagamentos',{...old,pix:d.pix});resetPaymentRuntime(db);return {pix:d.pix};},auditDetail:()=>({pix:true})});
+registerCommand({action:'pagamentos.pix',permission:'settings',parse:(v)=>{try{return {pix:normalizePixConfig(obj(v).pix)};}catch(e){throw ruleError((e as Error).message);}},run:({db},d)=>{assertPixIdle(db);const old=paymentSettings(db);setSetting(db,'pagamentos',{...old,pix:d.pix});resetPaymentRuntime(db);return {pix:d.pix};},auditDetail:()=>({pix:true})});
 
 registerCommand({action:'point.configure',permission:'settings',parse:v=>{const d=obj(v);return {enabled:d.enabled===true,terminal:String(d.terminal??''),token:typeof d.token==='string'&&d.token?d.token:undefined};},run:({db},d)=>{const old=pointConfig(db);const next={...d,token:d.token??old.token};configurePoint(db,next);return {enabled:next.enabled,terminal:next.terminal,hasToken:!!next.token};},auditDetail:(_d,r)=>({enabled:r.enabled,terminal:r.terminal})});
+
+registerCommand({action:'pagamentos.pixDinamico',permission:'settings',parse:v=>{const d=obj(v);return {enabled:d.enabled===true,baseUrl:String(d.baseUrl??''),clientId:String(d.clientId??''),clientSecret:String(d.clientSecret??''),cert:String(d.cert??''),key:String(d.key??''),ca:String(d.ca??'')};},run:({db},d)=>{assertPixIdle(db);const old=paymentSettings(db);if(!d.enabled){setSetting(db,'pagamentos',{...old,pixDinamico:null});resetPaymentRuntime(db);return {enabled:false};}check(old.pix,'Configure antes a chave Pix');let url:URL;try{url=new URL(d.baseUrl);}catch{throw ruleError('URL PSP inválida');}check(url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash&&d.baseUrl.length<=200,'Use URL HTTPS do PSP');const p={...d,clientId:d.clientId||old.pixDinamico?.clientId||'',clientSecret:d.clientSecret||old.pixDinamico?.clientSecret||'',cert:d.cert||old.pixDinamico?.cert||'',key:d.key||old.pixDinamico?.key||'',ca:d.ca||old.pixDinamico?.ca||undefined};for(const k of ['clientId','clientSecret','cert','key'] as const)check(p[k].length>0&&p[k].length<=32000,'Preencha '+k);check(!p.ca||p.ca.length<=32000,'CA excede limite');setSetting(db,'pagamentos',{...old,pixDinamico:p});resetPaymentRuntime(db);return {enabled:true};},auditDetail:(_d,r)=>r});

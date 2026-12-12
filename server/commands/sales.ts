@@ -158,7 +158,7 @@ registerCommand({
     const d = (v ?? {}) as Record<string, unknown>;
     check(typeof d.saleId === 'string' && d.saleId.length <= 64, 'Venda inválida');
     check(typeof d.reason === 'string' && d.reason.trim().length >= 3 && d.reason.length <= 500, 'Informe o motivo do cancelamento');
-    return { saleId: d.saleId, reason: d.reason.trim() };
+    return { saleId: d.saleId, reason: d.reason.trim(),externalConfirmed:d.externalConfirmed===true };
   },
   run: ({ db, user, now, approvedBy }, d) => {
     const sale = db.prepare('SELECT number,total,change FROM sales WHERE id = ?').get(d.saleId) as { number: number; total:number;change:number } | undefined;
@@ -166,6 +166,7 @@ registerCommand({
     check(!db.prepare('SELECT 1 FROM sale_cancellations WHERE sale_id = ?').get(d.saleId), 'Venda já cancelada');
     check(!db.prepare('SELECT 1 FROM sale_returns WHERE sale_id=?').get(d.saleId),'Venda com devolução parcial: devolva apenas os itens restantes');
     const payments=db.prepare('SELECT method,amount FROM sale_payments WHERE sale_id=? ORDER BY line').all(d.saleId) as {method:string;amount:number}[];
+    check(d.externalConfirmed||payments.every(p=>p.method==='dinheiro'||p.method==='fiado'),'Confirme o estorno externo no banco ou terminal');
     const debt=db.prepare('SELECT id,cancelled FROM fin_accounts WHERE request_id=?').get('fiado:'+d.saleId) as {id:string;cancelled:number}|undefined;
     if(payments.some(p=>p.method==='fiado')){
       check(debt,'Fiado sem vínculo financeiro');

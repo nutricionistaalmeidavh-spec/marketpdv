@@ -1,6 +1,6 @@
 # MarketPDV
 
-Frente de caixa (PDV) para mercado e conveniência. Esta primeira entrega é a **tela de caixa**: catálogo por categoria, leitura de código de barras (EAN), busca, carrinho, desconto, pagamento (dinheiro com troco, cartão e Pix com confirmação manual), suspender/retomar, cancelar e reimpressão do último cupom não fiscal.
+Frente de caixa (PDV) para mercado e conveniência. PDV local com catálogo real, estoque, vendas, financeiro, clientes, compras, promoções, inventário móvel e cupom não fiscal. Integrações externas de pagamento e IA são opcionais.
 
 ![Tela do caixa](docs/screenshots/caixa.png)
 
@@ -10,8 +10,9 @@ Requer Node 22 (`.nvmrc`).
 
 ```bash
 npm install
-npm run dev          # abre em http://127.0.0.1:5173
-npm run desktop      # build + janela Electron
+npm run server       # terminal 1: servidor e SQLite local
+npm run dev          # terminal 2: http://127.0.0.1:5173
+npm run desktop:server # build + janela Electron com servidor local
 ```
 
 Adicione `?demo=1` na URL para abrir com a venda de exemplo da imagem de referência.
@@ -29,8 +30,8 @@ F1 atalhos · F2 buscar · F3 código de barras · F5 dinheiro · F6 cartão · 
 
 ## O que é e o que ainda não é
 
-- **Implementado:** tela de caixa completa no front-end, com regras de venda em `src/domain` (valores em centavos) e testes; estado salvo no navegador (`localStorage`).
-- **Não é ainda:** sem banco de dados, login, estoque, cadastro de produtos ou emissão fiscal. O catálogo é de demonstração, com nomes e códigos fictícios. O roadmap final, comparado ao POSPDV, está em [docs/ROADMAP.md](docs/ROADMAP.md).
+- **Operação real:** banco SQLite, login, permissões, catálogo, estoque, compras, financeiro, vendas e devoluções. Modo de demonstração isolado.
+- **Limites:** cupom não fiscal, sem emissão NF-e/NFC-e/SAT. Periféricos e provedores externos requerem homologação física/credenciais. Consulte [homologação P5–P11](docs/HOMOLOGACAO-P5-P11.md) e [roadmap](docs/ROADMAP.md).
 
 ## Estrutura
 

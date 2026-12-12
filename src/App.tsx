@@ -257,6 +257,7 @@ export default function App() {
   const hasItems = sale.lines.length > 0;
 
   function openPayment(m?: PaymentMethod) {
+    if(recovering){setToast('Confira a venda anterior antes de cobrar');return;}
     if (!ready) {setToast('Aguarde a conexão com o catálogo real');return;}
     if (sale.lines.some(l=>!CATALOG_BY_ID.has(l.productId))) {setToast('Há produtos indisponíveis no carrinho; suspenda ou cancele e refaça a venda.');return;}
     if (m) setMethod(m);
