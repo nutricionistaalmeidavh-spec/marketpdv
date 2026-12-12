@@ -86,6 +86,8 @@ export interface LocalServerOptions {
   port?: number;
   /** Para testes: relógio controlado. */
   now?: () => number;
+  /** Avisado quando a restauração troca o banco (o servidor da rede local passa a usar o novo). */
+  onDbReplaced?: (db: Db) => void;
   /** Pasta do build da tela (dist/) para o app instalado; sem ela, só a API. */
   staticDir?: string;
 }
@@ -320,10 +322,11 @@ export function createLocalServer(opts: LocalServerOptions): Server {
         try {
           out = restoreBackup({ db, dbPath, dir, name: field(ctx.body, 'name'), now: now() });
         } catch (e) {
-          if (!db.isOpen) db = openDb(dbPath);
+          if (!db.isOpen) opts.onDbReplaced?.((db = openDb(dbPath)));
           throw e;
         }
         db = out.db;
+        opts.onDbReplaced?.(db);
         audit(db, {
           action: 'backup.restore',
           userId: who.id,

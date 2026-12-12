@@ -91,19 +91,21 @@ Convenções:
 
 | | Item | Origem |
 |---|---|---|
-| [ ] | PWA na LAN com HTTPS/WSS e certificado local; administração só em 127.0.0.1 | `server/lan.js` |
-| [ ] | Pareamento de dispositivo por QR + PIN, credencial individual revogável | `server/pairing.js`, `server/devices.js` |
-| [ ] | Consulta de preço e estoque pelo celular; inventário e conferência de recebimento com a câmera | (novo) |
-| [ ] | Atualização em tempo real entre caixas (WebSocket com reconexão) | `server/realtime.js` |
+| [x] | PWA na LAN com HTTPS/WSS e certificado local; administração só em 127.0.0.1 | `server/lan.js` |
+| [x] | Pareamento de dispositivo por QR + PIN, credencial individual revogável | `server/pairing.js`, `server/devices.js` |
+| [x] | Consulta de preço e estoque pelo celular; inventário e conferência de recebimento com a câmera (dados de produto/estoque entram pelos encaixes de `server/modules/ports.ts` quando o P1 chegar) | (novo) |
+| [x] | Atualização em tempo real entre caixas (WebSocket com reconexão) | `server/realtime.js` |
+| [H] | Testar pareamento, câmera e reconexão em celulares Android e iPhone reais na rede da loja | |
 
 ## P4: Diferenciais
 
 | | Item | Origem |
 |---|---|---|
-| [ ] | Sugestão de compra pelo giro e estoque mínimo | (novo) |
-| [ ] | Comissão por vendedor | `server/commissions.js` |
-| [ ] | Integrações opcionais: Pix com QR dinâmico, TEF | (novo) |
-| [ ] | Assistente IA opcional, em nuvem e substituível | (novo) |
+| [x] | Sugestão de compra pelo giro e estoque mínimo | (novo) |
+| [x] | Comissão por vendedor (lançamento na venda e estorno na devolução a ligar no P1) | `server/commissions.js` |
+| [x] | Integrações opcionais: Pix com QR dinâmico (API Pix do BC, com volta ao estático), TEF por adaptador + simulador | (novo) |
+| [H] | Homologar Pix dinâmico com um PSP real e um adaptador TEF real (SiTef, PayGo ou Stone) | |
+| [x] | Assistente IA opcional, em nuvem e substituível (só resumo agregado, sem dados de cliente) | (novo) |
 
 ---
 

@@ -2,4 +2,6 @@
 import './users.ts';
 import './sales.ts';
 import './operacao.ts';
+import './rede.ts';
+import './diferenciais.ts';
 import './financeiro.ts';

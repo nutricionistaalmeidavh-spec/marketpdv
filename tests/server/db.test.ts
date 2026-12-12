@@ -24,7 +24,7 @@ test('abrir o banco aplica migrations uma vez e reabrir não reaplica', () => {
   try {
     const path = join(dir, 'a.db');
     const db = openDb(path);
-    assert.equal(schemaVersion(db), MIGRATIONS.at(-1)!.version);
+    assert.equal(schemaVersion(db), Math.max(...MIGRATIONS.map((m) => m.version)));
     db.close();
     const again = openDb(path);
     assert.deepEqual(migrate(again), []);

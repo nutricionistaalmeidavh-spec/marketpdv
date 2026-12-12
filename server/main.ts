@@ -4,6 +4,8 @@ import { join, resolve } from 'node:path';
 import { openDb } from './db.ts';
 import { createLocalServer, listen } from './http.ts';
 import { backupBeforeMigrate, backupDirOf } from './backup.ts';
+import { createLanServer, listenLan } from './lan.ts';
+import { lanConfig } from './modules/rede/lan-config.ts';
 
 const dataDir = resolve(process.env.MARKETPDV_DATA || 'data');
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -11,10 +13,20 @@ const dbPath = join(dataDir, 'marketpdv.db');
 // Atualização com migrations novas: guarda uma cópia antes de mexer no esquema.
 const db = openDb(dbPath, { beforeMigrate: backupBeforeMigrate(backupDirOf(dataDir)) });
 // MARKETPDV_STATIC (app instalado): também serve a tela de dist/.
-const server = createLocalServer({ db, dbPath, dataDir, staticDir: process.env.MARKETPDV_STATIC || undefined });
+let currentDb = db;
+const server = createLocalServer({ db, dbPath, dataDir, staticDir: process.env.MARKETPDV_STATIC || undefined, onDbReplaced: (d) => (currentDb = d) });
 const port = await listen(server, Number(process.env.MARKETPDV_PORT || 4317));
 console.log(`MarketPDV servidor local em http://127.0.0.1:${port} (dados: ${dataDir})`);
 
-const stop = () => server.close(() => process.exit(0));
+// Rede local (P3): só sobe se o administrador ligou e gerou o certificado. Mudanças valem no próximo início.
+const lan = lanConfig(db);
+let lanServer: ReturnType<typeof createLanServer> | null = null;
+if (lan.enabled && lan.cert && lan.key) {
+  lanServer = createLanServer({ db: () => currentDb, tls: { cert: lan.cert, key: lan.key }, staticDir: resolve('dist') });
+  const lanPort = await listenLan(lanServer.server, lan.port);
+  console.log(`Rede local ligada em https://<ip-da-loja>:${lanPort}`);
+}
+
+const stop = () => (lanServer?.close(), server.close(() => process.exit(0)));
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
