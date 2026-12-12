@@ -27,7 +27,7 @@ Convenções:
 | [x] | Auditoria de comandos por usuário, com busca e paginação | `server/auth.js`, `server/index.js` |
 | [x] | Chave de recuperação local de uso único | `server/auth.js`, `server/commercial.js` |
 | [x] | Backup manual e automático com checksum, antes de cada atualização; restauração com prévia e cópia da base anterior | `server/backup.js`, `server/auto-backup.js` |
-| [ ] | CI: typecheck, testes, build e Playwright com capturas | `.github/workflows` |
+| [ ] | CI: typecheck, testes e build já rodam; falta rodar `npm run screenshot` e `npm run e2e:auth` (Playwright) no CI | `.github/workflows` |
 
 ## P1: Operação do mercado
 
@@ -108,6 +108,18 @@ Convenções:
 | [x] | Assistente IA opcional, em nuvem e substituível (só resumo agregado, sem dados de cliente) | (novo) |
 
 ---
+
+## Integração pendente entre as frentes
+
+As quatro frentes (P0, P1, P2, P3+P4) foram feitas em paralelo e mescladas na main em 11/12/2026, com todos os testes passando. Os módulos existem e funcionam isolados; estes pontos ainda não estão ligados entre si:
+
+- [ ] **Encaixes do P3/P4 no P1** (`server/modules/ports.ts`): chamar `registerPorts({ products, stock, applyAdjustments, purchaseOrder, purchaseInputs, storeSummary })` uma vez no carregamento dos comandos (ex.: novo `server/modules/integracao.ts` importado em `server/commands/index.ts`). Fontes: `products` e `stock` em `server/modules/p1/repo.ts` (`loadCatalog`, `loadStock` + `balance` de `src/features/stock/ledger.ts`); `applyAdjustments` com `adjustTo`/`saveStock`; `purchaseOrder` de `loadPurchases` (linhas `qty - received`); `purchaseInputs` a partir de `sale_items` agrupado por dia; `storeSummary` a partir de `loadSales` de `server/modules/relatorios/vendas.ts`. Sem isso, consulta pelo celular, inventário, sugestão de compra e assistente IA respondem 503.
+- [ ] **Comissão na venda**: `sale.finalize` (`server/commands/sales.ts`) não recebe vendedor. Aceitar `sellerId` opcional e chamar `lancarComissaoVenda` (`server/commands/diferenciais.ts`) na mesma transação; na devolução, chamar `estornarComissao`.
+- [ ] **Fiado e contas a receber duplicados**: o P1 grava fiado em `receivables` e o P2 tem `fin_accounts` (categoria `fiado`). Escolher uma fonte: recomendado o fiado do P1 criar a conta no P2 (`requestId` = `fiado:<saleId>`) e o `receivable.settle` lançar a baixa no P2 (`settlementId` = id do comando). Cuidado para o DRE não contar a venda e a baixa como receita duas vezes.
+- [ ] **Contas a pagar duplicadas**: compras do P1 geram `payables`; o P2 tem `fin_accounts` (categoria `mercadoria`). Mesma solução: recebimento de compra cria a conta no P2 e o pagamento acontece só no Financeiro.
+- [ ] **Painéis não montados na tela**: `src/features/rede/index.ts` (pareamento, inventário, consulta) e `src/features/diferenciais/index.ts` (comissões, sugestão de compra, Pix dinâmico/TEF, IA) existem mas não aparecem no menu de `src/App.tsx` / `#/gestao`.
+- [ ] **Telas do P1 pendentes**: devolução, caixa rápido, variantes, clientes (histórico), impressoras e balança (as regras estão prontas; ver itens marcados "parcial" acima).
+- [ ] **Cupom impresso na venda**: ligar a fila de impressão (`server/modules/peripherals`) ao `sale.finalize` e a gaveta ao pagamento em dinheiro.
 
 ## Antes de vender
 
