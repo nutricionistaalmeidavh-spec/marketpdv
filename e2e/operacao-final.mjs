@@ -21,9 +21,13 @@ try{
  await cmd('stock.receive',{sku:'arroz',qty:10000,unitCost:500});
  await cmd('cash.open',{opening:10000});
  await page.goto(base+'/');await page.locator('#ean').waitFor();await page.getByText('Arroz Teste',{exact:true}).first().waitFor();
+ await page.getByRole('button',{name:'Favoritar Arroz Teste'}).click();await page.getByRole('button',{name:'Favoritos',exact:true}).click();await page.getByRole('button',{name:'Adicionar Arroz Teste'}).click();await page.getByRole('button',{name:'Desfazer último item'}).click();assert.match(await page.getByTestId('total').textContent(),/0,00/);
+ await page.getByRole('button',{name:'Favoritos',exact:true}).click();
  await page.locator('#ean').fill('4006381333931');await page.locator('#ean').press('Enter');
  await page.locator('#ean').fill('4006381333931');await page.locator('#ean').press('Enter');
  await page.keyboard.press('F10');await page.getByTestId('confirmar-pagamento').waitFor();
+ await page.locator('#recebido').fill('20,00');await page.locator('#recebido').focus();await page.keyboard.press('End');await page.keyboard.press('Backspace');await page.keyboard.type('0');assert.equal(await page.locator('#recebido').evaluate(e=>document.activeElement===e),true);
+ mkdirSync('artifacts',{recursive:true});await page.screenshot({path:'artifacts/checkout.png'});
  let committed=false;
  await page.route('**/api/command',async route=>{const d=route.request().postDataJSON();if(d.action==='sale.finalize'){const res=await route.fetch();assert.ok(res.ok(),await res.text());committed=true;await route.abort('failed');}else await route.continue();});
  await page.getByTestId('confirmar-pagamento').click();
@@ -48,6 +52,7 @@ try{
  await page.locator('section').filter({has:page.getByRole('heading',{name:'Etiquetas de preço / prateleira'})}).last().getByRole('combobox').selectOption('arroz');
  await page.getByRole('img',{name:'Código de barras 4006381333931'}).waitFor();
  mkdirSync('artifacts',{recursive:true});await page.screenshot({path:'artifacts/etiquetas.png'});
+ await page.goto(base+'/#/gestao/backups');await page.getByRole('button',{name:'Criar backup agora'}).click();await page.getByText('Backup criado e verificado.').waitFor();await page.getByRole('button',{name:'Verificar e restaurar'}).first().click();await page.getByRole('dialog',{name:'Restaurar backup'}).waitFor();assert.equal(await page.getByRole('button',{name:'Restaurar banco'}).isDisabled(),true);await page.screenshot({path:'artifacts/backup.png'});await page.getByRole('button',{name:'Voltar',exact:true}).click();
  assert.deepEqual(errors,[],'nenhum erro de execução no browser');
  console.log('E2E: venda, resposta perdida, recuperação, devolução e etiqueta OK');
 }finally{await browser?.close();server.kill();await new Promise(r=>setTimeout(r,300));rmSync(dir,{recursive:true,force:true});}

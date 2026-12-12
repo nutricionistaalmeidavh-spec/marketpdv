@@ -3,7 +3,7 @@ import {
   Banknote, Barcode, Bell, Calendar, ChartNoAxesColumn, Check, ChevronDown, Clock, CreditCard,
   Diamond, Keyboard, LayoutGrid, List, Minus, Package, Pause, Plus, Printer, ScanLine, Search,
   Settings, ShoppingCart, Square, Tag, Trash2, User, UserPlus, Users, Wallet, X, ShoppingBasket,
-  RotateCcw,
+  RotateCcw,Star,Undo2,
 } from 'lucide-react';
 import { CATALOG_BY_ID as DEMO_CATALOG, CATEGORIES as DEMO_CATEGORIES, PRODUCTS as DEMO_PRODUCTS } from './data/catalog.ts';
 import {
@@ -17,6 +17,7 @@ import { Modal } from './components/Modal.tsx';
 import { useSession } from './auth/AuthGate.tsx';
 import {connectRealtime} from './features/rede/realtime-client.ts';
 import { api, ApiError, command, newCommandId,isLanCash,lanToken } from './api/client.ts';
+import {readFavorites,toggleFavorite,undoLast,type AddEvent} from './features/sales/quick.ts';
 import {WeightDialog} from './features/peripherals/WeightDialog.tsx';
 import { PaymentDialog } from './features/payments/PaymentDialog.tsx';
 import { loadPaymentSettings, type PaymentSettings } from './features/payments/settings.ts';
@@ -129,6 +130,11 @@ export default function App() {
   const [sort, setSort] = useState<SortKey>('mais-vendidos');
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [visibleCount,setVisibleCount]=useState(80);
+  const [favorites,setFavorites]=useState(()=>readFavorites(localStorage,session.user?.id??'demo'));
+  const [favoriteOnly,setFavoriteOnly]=useState(false);
+  const [history,setHistory]=useState<AddEvent[]>([]);
+  useEffect(()=>{try{localStorage.setItem('marketpdv:favoritos:'+(session.user?.id??'demo'),JSON.stringify(favorites));}catch{}},[favorites,session.user?.id]);
+  useEffect(()=>setHistory([]),[sale.number]);
   useEffect(()=>setVisibleCount(80),[category,query,sort]);
   const [ean, setEan] = useState('');
   const [eanError, setEanError] = useState<string | null>(null);
@@ -201,9 +207,11 @@ export default function App() {
     const discount=Math.min(base.subtotal,base.discount+promo);
     return {...base,discount,total:base.subtotal-discount};
   }, [sale,CATALOG_BY_ID,promotions,session.online,now]);
-  const products = useMemo(() => filterProducts(PRODUCTS, { category, query, sort }), [category, query, sort, PRODUCTS]);
+  const products = useMemo(() => filterProducts(PRODUCTS, { category, query, sort }).filter(p=>!favoriteOnly||favorites.includes(p.id)), [category, query, sort, PRODUCTS,favoriteOnly,favorites]);
 
-  const updateSale = useCallback((fn: (s: Sale) => Sale) => setState(st=>{const next=fn(st.sale);return next===st.sale?st:{...st,sale:next};}),[]);
+  const updateSale = useCallback((fn: (s: Sale) => Sale) => {if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira ou descarte a tentativa de pagamento antes de modificar o carrinho.');return;}setState(st=>{const next=fn(st.sale);return next===st.sale?st:{...st,sale:next};});},[session.online,storageKey]);
+  const addTracked=useCallback((id:string,qty=1)=>{if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira o pagamento pendente antes de adicionar itens.');return;}updateSale(s=>addItem(s,id,qty));setHistory(h=>[...h,{sku:id,qty}]);},[session.online,storageKey,updateSale]);
+  const favorite=useCallback((id:string)=>setFavorites(old=>old.includes(id)||old.length<12?toggleFavorite(old,id):old),[]);
 
   function resetDiscountInputs() {
     setDiscountMode('value');
@@ -216,8 +224,8 @@ export default function App() {
 
   const addProduct=useCallback((id:string)=>{
     const p=CATALOG_BY_ID.get(id);if(p?.unit==='kg'){setWeigh(p);return;}
-    updateSale(s=>addItem(s,id));focusScanner();
-  },[CATALOG_BY_ID,updateSale,focusScanner]);
+    addTracked(id);focusScanner();
+  },[CATALOG_BY_ID,addTracked,focusScanner]);
 
   function submitEan(e: React.FormEvent) {
     e.preventDefault();
@@ -235,7 +243,7 @@ export default function App() {
     }
     setEanError(null);
     if(p.unit==='kg'&&qty===1&&!/^2\d{12}$/.test(code)){setWeigh(p);setEan('');return;}
-    updateSale((s) => addItem(s, p.id, qty));
+    addTracked(p.id,qty);
     setEan('');
   }
 
@@ -281,6 +289,8 @@ export default function App() {
   }
 
   function resumeSale(n: number) {
+    if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira o pagamento pendente antes de retomar outra venda');return;}
+    setHistory([]);
     setState((st) => {
       const target = st.suspended.find((s) => s.number === n);
       if (!target) return st;
@@ -300,7 +310,7 @@ export default function App() {
 
   function confirmCancel() {
     if(session.online&&localStorage.getItem(storageKey+':pending')){setModal(null);setToast('Confira o pagamento pendente antes de cancelar');return;}
-    setState((st) => ({ ...st, sale: { ...newSale(st.sale.number) } }));
+    setHistory([]);setState((st) => ({ ...st, sale: { ...newSale(st.sale.number) } }));
     resetDiscountInputs();
     setModal(null);
     setToast('Venda cancelada');
@@ -525,8 +535,9 @@ export default function App() {
           </div>
 
           <div className="catalog-head">
-            <h2>Produtos</h2>
+            <h2>Produtos <small className="muted">{products.length} encontrados</small></h2>
             <div className="catalog-tools">
+              <button className={'btn'+(favoriteOnly?' primary':'')} aria-pressed={favoriteOnly} onClick={()=>{setFavoriteOnly(v=>!v);setVisibleCount(80)}}><Star size={15}/> Favoritos</button>
               <label htmlFor="ordem">Ordenar:</label>
               <select id="ordem" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
                 <option value="mais-vendidos">Mais vendidos</option>
@@ -549,7 +560,7 @@ export default function App() {
             </div>
           ) : (
             <div className={view === 'grid' ? 'grid' : 'rows'}>
-              {products.slice(0,visibleCount).map(p=><ProductCard key={p.id} product={p} view={view} add={addProduct}/>)}
+              {products.slice(0,visibleCount).map(p=><ProductCard key={p.id} product={p} view={view} add={addProduct} favorite={favorite} starred={favorites.includes(p.id)}/>)}
               {products.length>visibleCount&&<button className="btn catalog-more" onClick={()=>setVisibleCount(n=>n+80)}>Mostrar mais {Math.min(80,products.length-visibleCount)} de {products.length-visibleCount}</button>}
             </div>
           )}
@@ -565,7 +576,7 @@ export default function App() {
                   <RotateCcw size={12} />{suspended.length} suspensa{suspended.length > 1 ? 's' : ''}
                 </button>
               )}
-              <span className="badge">{saleNo(sale.number)}</span>
+              <button className="icon-btn outline" aria-label="Desfazer último item" title="Desfazer última adição" disabled={!history.length||pendingReview} onClick={()=>{if(session.online&&localStorage.getItem(storageKey+':pending'))return;const result=undoLast(sale.lines,history);updateSale(s=>({...s,lines:result.lines}));setHistory(result.history);}}><Undo2 size={16}/></button><span className="badge">{saleNo(sale.number)}</span>
             </div>
           </div>
 
@@ -691,7 +702,7 @@ export default function App() {
 
       {toast && <div className="toast" role="status">{toast}</div>}
 
-      {weigh&&<WeightDialog product={weigh} onClose={()=>setWeigh(null)} onAdd={q=>{updateSale(s=>addItem(s,weigh.id,q));setWeigh(null);focusScanner();}}/>}
+      {weigh&&<WeightDialog product={weigh} onClose={()=>setWeigh(null)} onAdd={q=>{addTracked(weigh.id,q);setWeigh(null);focusScanner();}}/>}
       {modal === 'pay' && (
         <PaymentDialog
           checkoutId={checkoutId}
@@ -846,4 +857,4 @@ function ReceiptView({ r }: { r: Receipt }) {
 }
 
 function sameData<T>(old:T,next:T):T{return JSON.stringify(old)===JSON.stringify(next)?old:next;}
-const ProductCard=memo(function ProductCard({product:p,view,add}:{product:Product,view:'grid'|'list',add:(id:string)=>void}){return <article className="card"><ProductArt category={p.category} size={view==='grid'?64:36}/><div className="card-info"><h4>{p.name}</h4><span className="muted">{p.detail}</span></div><div className="card-foot"><strong className="price">{formatBRL(p.price)}{p.unit==='kg'&&<small> / kg</small>}</strong><button className="add-btn" aria-label={`Adicionar ${p.name}`} onClick={()=>add(p.id)}><Plus size={16} strokeWidth={3}/></button></div></article>});
+const ProductCard=memo(function ProductCard({product:p,view,add,favorite,starred}:{product:Product,view:'grid'|'list',add:(id:string)=>void,favorite:(id:string)=>void,starred:boolean}){return <article className="card"><button className={'favorite-btn'+(starred?' starred':'')} aria-label={(starred?'Remover dos favoritos ':'Favoritar ')+p.name} aria-pressed={starred} onClick={()=>favorite(p.id)}><Star size={15} fill={starred?'currentColor':'none'}/></button><ProductArt category={p.category} size={view==='grid'?64:36}/><div className="card-info"><h4>{p.name}</h4><span className="muted">{p.detail}</span></div><div className="card-foot"><strong className="price">{formatBRL(p.price)}{p.unit==='kg'&&<small> / kg</small>}</strong><button className="add-btn" aria-label={`Adicionar ${p.name}`} onClick={()=>add(p.id)}><Plus size={16} strokeWidth={3}/></button></div></article>});
