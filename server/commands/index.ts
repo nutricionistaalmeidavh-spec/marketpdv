@@ -6,3 +6,4 @@ import './rede.ts';
 import './diferenciais.ts';
 import './financeiro.ts';
 import './peripherals.ts';
+import './returns.ts';

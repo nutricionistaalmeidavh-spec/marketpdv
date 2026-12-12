@@ -159,6 +159,7 @@ registerCommand({
     const sale = db.prepare('SELECT number,total,change FROM sales WHERE id = ?').get(d.saleId) as { number: number; total:number;change:number } | undefined;
     check(sale, 'Venda não encontrada');
     check(!db.prepare('SELECT 1 FROM sale_cancellations WHERE sale_id = ?').get(d.saleId), 'Venda já cancelada');
+    check(!db.prepare('SELECT 1 FROM sale_returns WHERE sale_id=?').get(d.saleId),'Venda com devolução parcial: devolva apenas os itens restantes');
     const payments=db.prepare('SELECT method,amount FROM sale_payments WHERE sale_id=? ORDER BY line').all(d.saleId) as {method:string;amount:number}[];
     const debt=db.prepare('SELECT id,cancelled FROM fin_accounts WHERE request_id=?').get('fiado:'+d.saleId) as {id:string;cancelled:number}|undefined;
     if(payments.some(p=>p.method==='fiado')){
@@ -198,6 +199,7 @@ export function getSale(db: Db, where: { id?: string; number?: number }) {
     items: items.map((i) => ({ line: i.line, productId: i.product_id, ean: i.ean, name: i.name, unitPrice: i.unit_price, qty: i.qty, total: i.total })),
     payments: payments.map((p) => ({ method: p.method as string, amount: p.amount as number })),
     cancellation: cancellation ? { ...cancellation } : null,
+    returns:db.prepare('SELECT id,amount,lines,created_at FROM sale_returns WHERE sale_id=? ORDER BY created_at').all(s.id as string).map(r=>({...r,lines:JSON.parse(String(r.lines))})),
   };
 }
 

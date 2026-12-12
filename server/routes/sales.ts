@@ -31,3 +31,6 @@ registerRoute({method:'GET',path:'/api/sales/by-command',permission:'sale',handl
   const r=db.prepare('SELECT id FROM sales WHERE command_id=? AND operator_id=?').get(key,user!.id) as {id:string}|undefined;
   return {sale:r?getSale(db,{id:r.id}):null};
 }});
+
+import {previewReturn} from '../commands/returns.ts';
+registerRoute({method:'POST',path:'/api/sales/return-preview',permission:'return',handler:({db,body})=>{const d=body as {saleId:string,lines:{itemId:string,qty:number,restock?:boolean}[]};if(!d||!Array.isArray(d.lines)||typeof d.saleId!=='string')throw new AppError(400,'Devolução inválida');return previewReturn(db,d.saleId,d.lines);}});

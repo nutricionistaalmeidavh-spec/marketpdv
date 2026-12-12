@@ -72,6 +72,7 @@ export function loadSales(db: Db, fromMs: number, toMs: number): SaleRecord[] {
       status: s.cancelled ? 'cancelada' : 'concluida',
       discount: s.discount as number,
       total: s.total as number,
+      returned: Number(db.prepare('SELECT COALESCE(SUM(amount),0) n FROM sale_returns WHERE sale_id=?').get(s.id as string)?.n??0),
       payments,
       lines: (items.get(s.id as string) ?? []).map((i) => {
         const p = products.get(i.product_id as string);
