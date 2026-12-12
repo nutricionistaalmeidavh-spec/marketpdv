@@ -34,6 +34,8 @@ export interface SalePayment {
   /** Taxa da operadora (cartão), em centavos. */
   fee?: number;
   installments?: number;
+  acquirer?:string;
+  firstDueDays?:number;
 }
 
 export interface SaleRecord {

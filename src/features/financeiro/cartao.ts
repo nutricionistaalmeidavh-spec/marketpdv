@@ -25,15 +25,18 @@ export interface CardReceivable {
 export function cardSchedule(sale: SaleRecord, day: CivilDate, terms: CardTerms = DEFAULT_TERMS): CardReceivable[] {
   if (sale.status !== 'concluida') return [];
   const out: CardReceivable[] = [];
+  const refunded={...sale.refundedPayments};
   for (const p of sale.payments) {
     if (p.method !== 'debito' && p.method !== 'credito') continue;
-    const net = p.amount - (p.fee ?? 0);
+    const off=Math.min(p.amount,Math.max(0,refunded[p.method]??0));refunded[p.method]=(refunded[p.method]??0)-off;
+    const amount=p.amount-off;if(!amount)continue;
+    const net = Math.max(0,amount - (p.fee ?? 0));
     if (p.method === 'debito') {
-      out.push({ saleNumber: sale.number, method: 'debito', installment: 1, of: 1, due: addDays(day, terms.debitDays), gross: p.amount, net });
+      out.push({ saleNumber: sale.number, method: 'debito', installment: 1, of: 1, due: addDays(day, p.firstDueDays??terms.debitDays), gross: amount, net });
       continue;
     }
     const n = Math.max(1, Math.min(12, p.installments ?? 1));
-    const gross = allocateCents(Array(n).fill(1), p.amount);
+    const gross = allocateCents(Array(n).fill(1), amount);
     const nets = allocateCents(Array(n).fill(1), net);
     for (let i = 0; i < n; i++)
       out.push({
@@ -41,7 +44,7 @@ export function cardSchedule(sale: SaleRecord, day: CivilDate, terms: CardTerms 
         method: 'credito',
         installment: i + 1,
         of: n,
-        due: terms.creditMonthly ? addMonths(day, i + 1) : addDays(day, 30 * (i + 1)),
+        due: p.firstDueDays!==undefined?addMonths(addDays(day,p.firstDueDays),i):terms.creditMonthly ? addMonths(day, i + 1) : addDays(day, 30 * (i + 1)),
         gross: gross[i],
         net: nets[i],
       });

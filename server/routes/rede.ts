@@ -1,4 +1,5 @@
 // Leituras de P3 (rede) e P4 (diferenciais).
+import {cardTerms} from '../modules/pagamentos/card-terms.ts';
 import { registerRoute } from '../routes.ts';
 import { check } from '../errors.ts';
 import { createDeviceStore } from '../modules/rede/devices.ts';
@@ -171,3 +172,5 @@ registerRoute({method:'GET',path:'/api/point/config',permission:'settings',handl
 registerRoute({method:'POST',path:'/api/point/start',permission:'sale',handler:({db,user,body})=>createPoint(db,user!.id,body as Parameters<typeof createPoint>[2])});
 registerRoute({method:'GET',path:'/api/point/status',permission:'sale',handler:({db,user,url})=>pollPoint(db,user!.id,url.searchParams.get('id')??'')});
 registerRoute({method:'POST',path:'/api/point/cancel',permission:'cancel',handler:({db,user,body})=>cancelPoint(db,user!.id,String((body as {id?:string})?.id??''))});
+
+registerRoute({method:'GET',path:'/api/card/terms',permission:'settings',handler:({db})=>({terms:cardTerms(db)})});

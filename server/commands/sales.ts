@@ -1,5 +1,6 @@
 // Venda: gravada de uma vez, imutável, com número sequencial persistido.
 // O catálogo no servidor chega no P1; por enquanto o cliente manda o retrato do item (nome, preço).
+import {cardSnapshot} from '../modules/pagamentos/card-terms.ts';
 import {checkPoint,consumePoint} from '../modules/pagamentos/point.ts';
 import {checkCheckoutPix,consumeCheckoutPix} from '../modules/pagamentos/checkout-pix.ts';
 import {enqueueReceipt} from '../modules/peripherals/runtime.ts';
@@ -25,7 +26,7 @@ export interface SaleInput {
   sellerId: string | null;
   items: { productId: string; ean: string | null; name: string; unitPrice: number; qty: number }[];
   discount: number;
-  payments: { method: string; amount: number }[];
+  payments: { method: string; amount: number; installments?:number }[];
   /** Obrigatório quando há pagamento em fiado: cliente cadastrado (id ou nome) e vencimento. */
   fiado: { customerId: string; due: string } | null;
 }
@@ -52,7 +53,8 @@ export function parseSale(v: unknown): SaleInput {
     const p = (raw ?? {}) as Record<string, unknown>;
     check(typeof p.method === 'string' && PAYMENT_METHODS.has(p.method), 'Forma de pagamento inválida');
     check(int(p.amount, 1), 'Valor de pagamento inválido');
-    return { method: p.method, amount: p.amount as number };
+    check(p.installments===undefined||(p.method==='credito'&&int(p.installments,1,12))||(p.method==='debito'&&p.installments===1),'Parcelamento inválido');
+    return { method: p.method, amount: p.amount as number, installments:p.installments as number|undefined };
   });
   const customer = typeof d.customer === 'string' && d.customer.trim() ? d.customer.trim().slice(0, 120) : null;
   const f = d.fiado as Record<string, unknown> | null | undefined;
@@ -127,8 +129,8 @@ registerCommand<SaleInput, SaleSummary>({
     ).run(id, number, commandId, user.id, user.name, approvedBy?.name ?? null, s.customer, t.itemCount, t.subtotal, s.discount, t.total, t.paid, t.change, now);
     const item = db.prepare('INSERT INTO sale_items(sale_id,line,product_id,ean,name,unit_price,qty,total,cost_snapshot,category_snapshot,unit_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
     s.items.forEach((i,n)=>{const p=products[n];item.run(id,n+1,i.productId,i.ean,[p.name,p.detail].filter(Boolean).join(' '),i.unitPrice,i.qty,lineTotal(i.unitPrice,i.qty),lineTotal(stock.avgCost[p.id]??p.cost,i.qty),p.category,p.unit);});
-    const pay = db.prepare('INSERT INTO sale_payments(sale_id,line,method,amount) VALUES(?,?,?,?)');
-    s.payments.forEach((p, n) => pay.run(id, n + 1, p.method, p.amount));
+    const pay = db.prepare('INSERT INTO sale_payments(sale_id,line,method,amount,fee_cents,installments,acquirer,first_due_days) VALUES(?,?,?,?,?,?,?,?)');
+    s.payments.forEach((p,n)=>{const c=cardSnapshot(db,commandId,p);pay.run(id,n+1,p.method,p.amount,c.fee,c.installments,c.acquirer,c.firstDueDays);});
     // P1: lança no turno do operador (dinheiro líquido do troco), cria o fiado e baixa o estoque.
     let changeLeft = t.change;
     const applied = s.payments.map((p) => {
