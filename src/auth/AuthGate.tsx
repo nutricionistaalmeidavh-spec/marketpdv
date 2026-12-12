@@ -1,6 +1,6 @@
 // Porta de entrada: primeiro acesso, login e recuperação. Sem servidor local (ex.: `npm run dev`
 // sem `npm run server`, ou capturas de tela), a tela de caixa abre em modo local como antes.
-import { createContext, useCallback, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { KeyRound, LogIn, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { api, ApiError, type SessionUser } from '../api/client.ts';
 import { Modal } from '../components/Modal.tsx';
@@ -51,12 +51,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
     else void refresh();
   }, [refresh]);
 
-  const session: Session = {
-    user,
-    online: stage === 'ready',
-    logout: () => void api.post('/api/auth/logout').finally(() => (setUser(null), setStage('login'))),
-    requestApproval: (reason) => new Promise((resolve) => setApproval({ reason, resolve })),
-  };
+  const logout=useCallback(()=>void api.post('/api/auth/logout').finally(()=>(setUser(null),setStage('login'))),[]);
+  const requestApproval=useCallback((reason:string)=>new Promise<Approval|null>(resolve=>setApproval({reason,resolve})),[]);
+  const online=stage==='ready';
+  const session=useMemo<Session>(()=>({user,online,logout,requestApproval}),[user,online,logout,requestApproval]);
 
   if (stage === 'loading') return <div className="auth-screen" aria-busy="true" />;
   if (stage === 'unavailable') return <AuthCard title="Servidor indisponível" subtitle="Nenhuma operação será registrada até o servidor local voltar." icon={<ShieldCheck size={20} />}><button className="btn primary" onClick={() => void refresh()}>Tentar novamente</button></AuthCard>;

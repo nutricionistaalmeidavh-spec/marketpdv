@@ -10,14 +10,17 @@ import {
   addItem, change, computeTotals, lineSubtotal, newSale, NO_DISCOUNT, removeItem, setDiscount, setQty,
 } from './domain/cart.ts';
 import { formatBRL, parseBRL, type Cents } from './domain/money.ts';
-import { filterProducts, findByEan, type SortKey } from './domain/search.ts';
+import {findByEan} from './domain/search.ts';
 import type { CategoryId, PaymentMethod, Sale, Product } from './domain/types.ts';
 import { CategoryIcon, ProductArt } from './components/ProductArt.tsx';
 import { Modal } from './components/Modal.tsx';
 import { useSession } from './auth/AuthGate.tsx';
 import {connectRealtime} from './features/rede/realtime-client.ts';
 import { api, ApiError, command, newCommandId,isLanCash,lanToken } from './api/client.ts';
-import {readFavorites,toggleFavorite,undoLast,type AddEvent} from './features/sales/quick.ts';
+import {undoLast,type AddEvent} from './features/sales/quick.ts';
+import {CashCatalog} from './features/sales/CashCatalog.tsx';
+import {CashClock,useActivePromotions} from './features/sales/CashClock.tsx';
+import {CartItems} from './features/sales/CartItems.tsx';
 import {WeightDialog} from './features/peripherals/WeightDialog.tsx';
 import { PaymentDialog } from './features/payments/PaymentDialog.tsx';
 import { loadPaymentSettings, type PaymentSettings } from './features/payments/settings.ts';
@@ -28,7 +31,7 @@ import { CashMoveDialog, CloseShiftDialog, OpenShiftDialog, useShift } from './f
 import type { CatalogProduct } from './features/catalog/products.ts';
 import { resolveScan } from './features/catalog/products.ts';
 import type { Customer } from './features/customers/customers.ts';
-import { activePromotions, promotionDiscounts, type PromoRule } from './features/promotions/promotions.ts';
+import {promotionDiscounts, type PromoRule } from './features/promotions/promotions.ts';
 const STORAGE_KEY = 'marketpdv:caixa:v2';
 const OPERATOR_LOCAL = 'João Silva';
 const REGISTER = 'Caixa 01';
@@ -125,19 +128,8 @@ export default function App() {
   const { sale, suspended, lastReceipt } = state;
   const customers = session.online?['Consumidor final',...realCustomers.map(c=>c.name)]:state.customers;
 
-  const [category, setCategory] = useState<CategoryId | 'todos'>('todos');
-  const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<SortKey>('mais-vendidos');
-  const [view, setView] = useState<'grid' | 'list'>('grid');
-  const [visibleCount,setVisibleCount]=useState(80);
-  const [favorites,setFavorites]=useState(()=>readFavorites(localStorage,session.user?.id??'demo'));
-  const [favoriteOnly,setFavoriteOnly]=useState(false);
   const [history,setHistory]=useState<AddEvent[]>([]);
-  useEffect(()=>{try{localStorage.setItem('marketpdv:favoritos:'+(session.user?.id??'demo'),JSON.stringify(favorites));}catch{}},[favorites,session.user?.id]);
   useEffect(()=>setHistory([]),[sale.number]);
-  useEffect(()=>setVisibleCount(80),[category,query,sort]);
-  const [ean, setEan] = useState('');
-  const [eanError, setEanError] = useState<string | null>(null);
   const [method, setMethod] = useState<PaymentMethod>('dinheiro');
   const [modal, setModal] = useState<ModalKind>(null);
   const [weigh,setWeigh]=useState<Product|null>(null);
@@ -148,7 +140,7 @@ export default function App() {
   const [discountText, setDiscountText] = useState(() =>
     sale.discount.kind === 'percent' ? String(sale.discount.percent) : formatBRL(sale.discount.cents),
   );
-  const [now, setNow] = useState(() => new Date());
+  const activeRules=useActivePromotions(promotions,session.online);
   const paymentSettings = settings;
   const recoverPending=useCallback(async()=>{
     if(!session.online)return;
@@ -186,11 +178,6 @@ export default function App() {
   }, [state, storageKey]);
 
   useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 15_000);
-    return () => clearInterval(t);
-  }, []);
-
-  useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(t);
@@ -203,15 +190,15 @@ export default function App() {
     const base=computeTotals(sale,CATALOG_BY_ID);
     if(!session.online)return base;
     const lines=sale.lines.flatMap(l=>{const p=CATALOG_BY_ID.get(l.productId);return p?[{sku:p.id,unit:p.unit??'un' as const,qty:p.unit==='kg'?Math.round(l.qty*1000):l.qty,price:p.price}]:[]});
-    const promo=promotionDiscounts(lines,activePromotions(promotions,Date.now())).discounts.reduce((n,v)=>n+v,0);
+    const promo=promotionDiscounts(lines,activeRules).discounts.reduce((n,v)=>n+v,0);
     const discount=Math.min(base.subtotal,base.discount+promo);
     return {...base,discount,total:base.subtotal-discount};
-  }, [sale,CATALOG_BY_ID,promotions,session.online,now]);
-  const products = useMemo(() => filterProducts(PRODUCTS, { category, query, sort }).filter(p=>!favoriteOnly||favorites.includes(p.id)), [category, query, sort, PRODUCTS,favoriteOnly,favorites]);
+  }, [sale,CATALOG_BY_ID,activeRules,session.online]);
 
   const updateSale = useCallback((fn: (s: Sale) => Sale) => {if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira ou descarte a tentativa de pagamento antes de modificar o carrinho.');return;}setState(st=>{const next=fn(st.sale);return next===st.sale?st:{...st,sale:next};});},[session.online,storageKey]);
   const addTracked=useCallback((id:string,qty=1)=>{if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira o pagamento pendente antes de adicionar itens.');return;}updateSale(s=>addItem(s,id,qty));setHistory(h=>[...h,{sku:id,qty}]);},[session.online,storageKey,updateSale]);
-  const favorite=useCallback((id:string)=>setFavorites(old=>old.includes(id)||old.length<12?toggleFavorite(old,id):old),[]);
+
+  const onQty=useCallback((id:string,qty:number)=>{setHistory(h=>h.length?[]:h);updateSale(s=>qty<=0?removeItem(s,id):setQty(s,id,qty));},[updateSale]);
 
   function resetDiscountInputs() {
     setDiscountMode('value');
@@ -227,25 +214,16 @@ export default function App() {
     addTracked(id);focusScanner();
   },[CATALOG_BY_ID,addTracked,focusScanner]);
 
-  function submitEan(e: React.FormEvent) {
-    e.preventDefault();
-    const code = ean.trim();
-    if (!code) return;
-    let p: Product|undefined;
-    let qty=1;
-    try {
+  const scan=useCallback((code:string):string|null=>{
+    let p:Product|undefined;let qty=1;
+    try{
       if(session.online){const hit=resolveScan(realCatalog,code);if(hit){p=CATALOG_BY_ID.get(hit.product.id);qty=hit.qty/1000;}}
       else p=findByEan(PRODUCTS,code);
-    }catch(e){setEanError((e as Error).message);return;}
-    if (!p) {
-      setEanError(`Código ${code} não encontrado`);
-      return;
-    }
-    setEanError(null);
-    if(p.unit==='kg'&&qty===1&&!/^2\d{12}$/.test(code)){setWeigh(p);setEan('');return;}
-    addTracked(p.id,qty);
-    setEan('');
-  }
+    }catch(e){return (e as Error).message;}
+    if(!p)return `Código ${code} não encontrado`;
+    if(p.unit==='kg'&&qty===1&&!/^2\d{12}$/.test(code)){setWeigh(p);return null;}
+    addTracked(p.id,qty);return null;
+  },[session.online,realCatalog,CATALOG_BY_ID,PRODUCTS,addTracked]);
 
   function applyDiscount(text: string, mode: 'value' | 'percent') {
     if (mode === 'percent') {
@@ -428,10 +406,6 @@ export default function App() {
 
 
 
-  const dateLabel = now.toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
-    .replace(/^./, (c) => c.toUpperCase()).replace(/\./g, '');
-  const timeLabel = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-
   return (
     <div className="app">
       {pendingReview&&!recovering&&<div className="pending-review" role="status">Pagamento pendente: confira antes de cobrar novamente. <button className="btn" onClick={()=>void recoverPending()}>Conferir venda</button><button className="btn" onClick={()=>void discardPending()}>Descartar tentativa não paga</button></div>}
@@ -482,90 +456,7 @@ export default function App() {
       </header>
 
       <main className="workspace">
-        {/* ===== Categorias ===== */}
-        <aside className="categories" aria-label="Categorias">
-          <h3>Categorias</h3>
-          <button className={`cat ${category === 'todos' ? 'active' : ''}`} onClick={() => setCategory('todos')}>
-            <LayoutGrid size={16} />Todos os produtos
-          </button>
-          {CATEGORIES.map((c) => (
-            <button key={c.id} className={`cat ${category === c.id ? 'active' : ''}`} onClick={() => setCategory(c.id)}>
-              <CategoryIcon category={c.id} />{c.label}
-            </button>
-          ))}
-        </aside>
-
-        {/* ===== Produtos ===== */}
-        <section className="catalog panel" aria-label="Produtos">
-          <div className="lookup">
-            <form className="field" onSubmit={submitEan}>
-              <label htmlFor="ean">Código de barras (EAN)</label>
-              <div className={`input ${eanError ? 'invalid' : ''}`}>
-                <Barcode size={18} />
-                <input
-                  id="ean"
-                  ref={eanRef}
-                  value={ean}
-                  inputMode="numeric"
-                  autoComplete="off"
-                  placeholder="Bipe o código"
-                  onChange={(e) => { setEan(e.target.value); setEanError(null); }}
-                />
-                <button type="submit" className="icon-btn ghost" aria-label="Adicionar pelo código"><ScanLine size={18} /></button>
-              </div>
-              {eanError && <span className="field-error" role="alert">{eanError}</span>}
-            </form>
-            <div className="field grow">
-              <label htmlFor="busca">ou busque por nome, código ou referência</label>
-              <div className="input">
-                <Search size={18} />
-                <input
-                  id="busca"
-                  ref={searchRef}
-                  value={query}
-                  placeholder="Buscar produto..."
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && products.length === 1) { addProduct(products[0].id); setQuery(''); }
-                    if (e.key === 'Escape') { setQuery(''); focusScanner(); }
-                  }}
-                />
-                <kbd>F2</kbd>
-              </div>
-            </div>
-          </div>
-
-          <div className="catalog-head">
-            <h2>Produtos <small className="muted">{products.length} encontrados</small></h2>
-            <div className="catalog-tools">
-              <button className={'btn'+(favoriteOnly?' primary':'')} aria-pressed={favoriteOnly} onClick={()=>{setFavoriteOnly(v=>!v);setVisibleCount(80)}}><Star size={15}/> Favoritos</button>
-              <label htmlFor="ordem">Ordenar:</label>
-              <select id="ordem" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
-                <option value="mais-vendidos">Mais vendidos</option>
-                <option value="nome">Nome (A–Z)</option>
-                <option value="menor-preco">Menor preço</option>
-                <option value="maior-preco">Maior preço</option>
-              </select>
-              <div className="segmented" role="group" aria-label="Visualização">
-                <button className={view === 'grid' ? 'on' : ''} aria-pressed={view === 'grid'} aria-label="Grade" onClick={() => setView('grid')}><LayoutGrid size={15} /></button>
-                <button className={view === 'list' ? 'on' : ''} aria-pressed={view === 'list'} aria-label="Lista" onClick={() => setView('list')}><List size={15} /></button>
-              </div>
-            </div>
-          </div>
-
-          {products.length === 0 ? (
-            <div className="empty">
-              <Search size={28} />
-              <p>Nenhum produto encontrado{query && <> para “{query}”</>}.</p>
-              <button className="btn" onClick={() => { setQuery(''); setCategory('todos'); }}>Limpar filtros</button>
-            </div>
-          ) : (
-            <div className={view === 'grid' ? 'grid' : 'rows'}>
-              {products.slice(0,visibleCount).map(p=><ProductCard key={p.id} product={p} view={view} add={addProduct} favorite={favorite} starred={favorites.includes(p.id)}/>)}
-              {products.length>visibleCount&&<button className="btn catalog-more" onClick={()=>setVisibleCount(n=>n+80)}>Mostrar mais {Math.min(80,products.length-visibleCount)} de {products.length-visibleCount}</button>}
-            </div>
-          )}
-        </section>
+        <CashCatalog key={session.user?.id??'demo'} catalog={PRODUCTS} categories={CATEGORIES} operatorId={session.user?.id??'demo'} eanRef={eanRef} searchRef={searchRef} addProduct={addProduct} scan={scan} focusScanner={focusScanner}/>
 
         {/* ===== Venda ===== */}
         <section className="sale panel" aria-label="Venda em andamento">
@@ -594,45 +485,7 @@ export default function App() {
             </button>
           </div>
 
-          <div className="items">
-            <div className="items-head">
-              <span>Item</span><span>Qtd</span><span>Valor unit.</span><span>Subtotal</span><span />
-            </div>
-            {!hasItems ? (
-              <div className="empty small">
-                <ShoppingBasket size={26} />
-                <p>Nenhum item na venda.<br />Bipe um código ou clique em <b>+</b> em um produto.</p>
-              </div>
-            ) : (
-              <ul>
-                {sale.lines.map((l) => {
-                  const p = CATALOG_BY_ID.get(l.productId);
-                  if (!p) return null;
-                  return (
-                    <li key={l.productId} className="item">
-                      <div className="item-desc">
-                        <ProductArt category={p.category} size={30} />
-                        <div>
-                          <strong>{p.name} {p.detail}</strong>
-                          <small>{p.ean}</small>
-                        </div>
-                      </div>
-                      <div className="stepper">
-                        <button aria-label={`Diminuir ${p.name}`} onClick={() => {setHistory([]);updateSale(s=>setQty(s,l.productId,Math.round((l.qty-(p.unit==='kg'?0.1:1))*1000)/1000));}}><Minus size={12} /></button>
-                        <span aria-live="polite">{l.qty}</span>
-                        <button aria-label={`Aumentar ${p.name}`} onClick={() => {setHistory([]);updateSale(s=>setQty(s,l.productId,Math.round((l.qty+(p.unit==='kg'?0.1:1))*1000)/1000));}}><Plus size={12} /></button>
-                      </div>
-                      <span className="num">{formatBRL(p.price)}</span>
-                      <strong className="num">{formatBRL(lineSubtotal(l, p))}</strong>
-                      <button className="icon-btn danger" aria-label={`Remover ${p.name}`} onClick={() => {setHistory([]);updateSale(s=>removeItem(s,l.productId));}}>
-                        <Trash2 size={15} />
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
+          <CartItems lines={sale.lines} catalog={CATALOG_BY_ID} onQty={onQty}/>
 
           <div className="summary">
             <div className="sum-row">
@@ -689,8 +542,7 @@ export default function App() {
       <footer className="statusbar">
         <span className={needsShift ? 'status-off' : 'status-ok'}><i />{REGISTER} – {needsShift ? 'Fechado' : 'Aberto'}</span>
         <span><User size={14} />Operador: {OPERATOR}</span>
-        <span><Calendar size={14} />{dateLabel}</span>
-        <span><Clock size={14} />{timeLabel}</span>
+        <CashClock/>
         <span className="spacer" />
         <button className="link" onClick={() => (lastReceipt ? setModal('receipt') : setToast('Nenhum cupom emitido ainda'))}>
           <Printer size={14} />Imprimir último cupom (F11)
@@ -858,4 +710,3 @@ function ReceiptView({ r }: { r: Receipt }) {
 }
 
 function sameData<T>(old:T,next:T):T{return JSON.stringify(old)===JSON.stringify(next)?old:next;}
-const ProductCard=memo(function ProductCard({product:p,view,add,favorite,starred}:{product:Product,view:'grid'|'list',add:(id:string)=>void,favorite:(id:string)=>void,starred:boolean}){return <article className="card"><button className={'favorite-btn'+(starred?' starred':'')} aria-label={(starred?'Remover dos favoritos ':'Favoritar ')+p.name} aria-pressed={starred} onClick={()=>favorite(p.id)}><Star size={15} fill={starred?'currentColor':'none'}/></button><ProductArt category={p.category} size={view==='grid'?64:36}/><div className="card-info"><h4>{p.name}</h4><span className="muted">{p.detail}</span></div><div className="card-foot"><strong className="price">{formatBRL(p.price)}{p.unit==='kg'&&<small> / kg</small>}</strong><button className="add-btn" aria-label={`Adicionar ${p.name}`} onClick={()=>add(p.id)}><Plus size={16} strokeWidth={3}/></button></div></article>});
