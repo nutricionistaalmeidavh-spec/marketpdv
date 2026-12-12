@@ -3,6 +3,8 @@ import type { AddressInfo } from 'node:net';
 import { openDb, type Db } from '../../server/db.ts';
 import { createLocalServer, listen } from '../../server/http.ts';
 import { insertUser, type User } from '../../server/auth.ts';
+import { executeCommand } from '../../server/commands.ts';
+import '../../server/commands/index.ts';
 
 export const PASS = 'senha-forte-123';
 
@@ -46,4 +48,10 @@ export async function startServer(db: Db = freshDb()) {
     };
   };
   return { db, server, port: (server.address() as AddressInfo).port, client, close: () => new Promise((r) => server.close(r)) };
+}
+
+/** Abre o turno de caixa do operador (P1: vender exige caixa aberto). */
+export function openCash(db: Db, u: User, opening = 0): void {
+  // import dinâmico evitado: o registro de comandos já foi carregado por quem chama.
+  executeCommand(db, u, cmd('cash.open', { opening }));
 }

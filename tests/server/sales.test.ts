@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { executeCommand } from '../../server/commands.ts';
 import '../../server/commands/index.ts';
 import { getSale } from '../../server/commands/sales.ts';
-import { cmd, freshDb, makeUser, PASS } from './helpers.ts';
+import { cmd, freshDb, makeUser, openCash, PASS } from './helpers.ts';
 
 // Venda da imagem de referência: R$ 54,96 com 5 itens.
 const venda = (extra: Record<string, unknown> = {}) => ({
@@ -21,6 +21,7 @@ const venda = (extra: Record<string, unknown> = {}) => ({
 test('venda é gravada com número sequencial, itens e troco', () => {
   const db = freshDb();
   const ana = makeUser(db, 'ana', 'cashier');
+  openCash(db, ana);
   const r1 = executeCommand(db, ana, cmd('sale.finalize', venda())).result as any;
   const r2 = executeCommand(db, ana, cmd('sale.finalize', venda())).result as any;
   assert.equal(r1.number, 1);
@@ -36,6 +37,7 @@ test('venda é gravada com número sequencial, itens e troco', () => {
 test('reenvio da mesma venda não duplica', () => {
   const db = freshDb();
   const ana = makeUser(db, 'ana', 'cashier');
+  openCash(db, ana);
   const c = cmd('sale.finalize', venda());
   executeCommand(db, ana, c);
   assert.equal(executeCommand(db, ana, c).replayed, true);
@@ -45,6 +47,7 @@ test('reenvio da mesma venda não duplica', () => {
 test('venda é imutável no banco', () => {
   const db = freshDb();
   const ana = makeUser(db, 'ana', 'cashier');
+  openCash(db, ana);
   executeCommand(db, ana, cmd('sale.finalize', venda()));
   assert.throws(() => db.exec('UPDATE sales SET total = 1'), /imutável/);
   assert.throws(() => db.exec('DELETE FROM sale_items'), /imutável/);
@@ -53,8 +56,9 @@ test('venda é imutável no banco', () => {
 test('pagamento insuficiente, troco no cartão e desconto acima do subtotal são recusados', () => {
   const db = freshDb();
   const gil = makeUser(db, 'gil', 'manager');
+  openCash(db, gil);
   assert.throws(() => executeCommand(db, gil, cmd('sale.finalize', venda({ payments: [{ method: 'pix', amount: 100 }] }))), /não cobre/);
-  assert.throws(() => executeCommand(db, gil, cmd('sale.finalize', venda({ payments: [{ method: 'cartao', amount: 6000 }] }))), /Troco/);
+  assert.throws(() => executeCommand(db, gil, cmd('sale.finalize', venda({ payments: [{ method: 'debito', amount: 6000 }] }))), /Troco/);
   assert.throws(() => executeCommand(db, gil, cmd('sale.finalize', venda({ discount: 9999 }))), /maior que o subtotal/);
   assert.throws(() => executeCommand(db, gil, cmd('sale.finalize', venda({ items: [] }))), /1 a 500/);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM sales').get()!.n, 0);
@@ -65,6 +69,7 @@ test('pagamento insuficiente, troco no cartão e desconto acima do subtotal são
 test('pagamento misto com troco do dinheiro', () => {
   const db = freshDb();
   const ana = makeUser(db, 'ana', 'cashier');
+  openCash(db, ana);
   const r = executeCommand(db, ana, cmd('sale.finalize', venda({ payments: [{ method: 'pix', amount: 3000 }, { method: 'dinheiro', amount: 3000 }] }))).result as any;
   assert.equal(r.change, 504);
 });
@@ -72,6 +77,7 @@ test('pagamento misto com troco do dinheiro', () => {
 test('desconto do caixa exige aprovação de quem pode dar desconto', () => {
   const db = freshDb();
   const ana = makeUser(db, 'ana', 'cashier');
+  openCash(db, ana);
   makeUser(db, 'gil', 'manager');
   assert.throws(() => executeCommand(db, ana, cmd('sale.finalize', venda({ discount: 496 }))), /aprovação/);
   const r = executeCommand(db, ana, cmd('sale.finalize', venda({ discount: 496, approval: { username: 'gil', password: PASS } }))).result as any;
@@ -82,7 +88,9 @@ test('desconto do caixa exige aprovação de quem pode dar desconto', () => {
 test('cancelamento é um registro novo, com motivo, e só uma vez', () => {
   const db = freshDb();
   const ana = makeUser(db, 'ana', 'cashier');
+  openCash(db, ana);
   const gil = makeUser(db, 'gil', 'manager');
+  openCash(db, gil);
   const r = executeCommand(db, ana, cmd('sale.finalize', venda())).result as any;
   assert.throws(() => executeCommand(db, ana, cmd('sale.cancel', { saleId: r.id, reason: 'cliente desistiu' })), /não permite/);
   executeCommand(db, gil, cmd('sale.cancel', { saleId: r.id, reason: 'cliente desistiu' }));

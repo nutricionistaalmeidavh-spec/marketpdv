@@ -10,7 +10,7 @@ import { executeCommand } from '../../server/commands.ts';
 import '../../server/commands/index.ts';
 import { autoBackup, backupBeforeMigrate, createBackup, inspectBackup, listBackups, restoreBackup } from '../../server/backup.ts';
 import { createLocalServer, listen } from '../../server/http.ts';
-import { cmd, makeUser, PASS } from './helpers.ts';
+import { cmd, makeUser, openCash, PASS } from './helpers.ts';
 
 const sale = { items: [{ productId: 'p1', name: 'Arroz', unitPrice: 1000, qty: 1000 }], payments: [{ method: 'pix', amount: 1000 }] };
 
@@ -24,6 +24,7 @@ test('backup com checksum, prévia e restauração com cópia da base anterior',
   try {
     let db = openDb(t.dbPath);
     const ana = makeUser(db, 'ana', 'admin');
+    openCash(db, ana);
     executeCommand(db, ana, cmd('sale.finalize', sale));
     const m = createBackup(db, t.backups, 'manual', Date.UTC(2026, 11, 11, 12));
     assert.equal(m.kind, 'manual');
