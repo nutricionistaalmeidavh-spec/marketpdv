@@ -199,3 +199,5 @@ registerCommand({
   },
   auditDetail: (_d, r) => r,
 });
+
+registerCommand({action:'pagamentos.pix',permission:'settings',parse:(v)=>({pix:normalizePixConfig(obj(v).pix)}),run:({db},d)=>{const old=paymentSettings(db);setSetting(db,'pagamentos',{...old,pix:d.pix});resetPaymentRuntime(db);return {pix:d.pix};},auditDetail:()=>({pix:true})});

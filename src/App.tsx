@@ -394,7 +394,7 @@ export default function App() {
           <button className="nav-item" onClick={()=>{location.hash='#/gestao/produtos';}}><Package size={16} />Produtos</button>
           <button className="nav-item" onClick={()=>{location.hash='#/gestao/clientes';}}><Users size={16} />Clientes</button>
           <button className="nav-item" onClick={() => { location.hash = '#/gestao/painel'; }}><ChartNoAxesColumn size={16} />Relatórios</button>
-          <button className="nav-item" onClick={()=>{location.hash='#/gestao/dispositivos';}}><Settings size={16} />Configurações</button>
+          <button className="nav-item" onClick={()=>{location.hash='#/gestao/configuracoes';}}><Settings size={16} />Configurações</button>
         </nav>
         <div className="topbar-right">
           <button className="icon-btn" aria-label="Notificações" onClick={() => setToast('Nenhuma notificação nova')}>

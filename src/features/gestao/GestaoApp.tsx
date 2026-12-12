@@ -17,6 +17,7 @@ import { previousPeriod } from '../relatorios/analise.ts';
 import type { SaleRecord } from '../relatorios/tipos.ts';
 import { isDemo, loadFinance, loadProgress, loadSales, saveFinance, saveProgress, today as getToday } from './store.ts';
 
+import {Operacao} from './Operacao.tsx';
 const TABS = [
   { id: 'painel', label: 'Painel', icon: LayoutDashboard },
   { id: 'contas', label: 'Contas', icon: Wallet },
@@ -24,7 +25,18 @@ const TABS = [
   { id: 'dre', label: 'DRE', icon: FileText },
   { id: 'relatorios', label: 'Relatórios', icon: ChartNoAxesColumn },
   { id: 'licenca', label: 'Licença', icon: BadgeCheck },
+  {id:'produtos',label:'Produtos',icon:ShoppingBasket},
+  {id:'estoque',label:'Estoque',icon:ShoppingBasket},
+  {id:'clientes',label:'Clientes',icon:Wallet},
+  {id:'compras',label:'Compras',icon:ShoppingBasket},
+  {id:'promocoes',label:'Promoções',icon:ShoppingBasket},
+  {id:'sugestao',label:'Sugestão de compras',icon:ChartNoAxesColumn},
+  {id:'comissoes',label:'Comissões',icon:Wallet},
+  {id:'assistente',label:'Assistente',icon:HelpCircle},
+  {id:'dispositivos',label:'Rede e dispositivos',icon:LayoutDashboard},
+  {id:'configuracoes',label:'Configurações',icon:LayoutDashboard},
 ] as const;
+const permissions:Record<string,string>={painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings'};
 type Tab = (typeof TABS)[number]['id'];
 
 const USER = 'local';
@@ -123,6 +135,7 @@ export default function GestaoApp() {
   };
   const showPeriod = tab === 'painel' || tab === 'dre' || tab === 'relatorios';
   const current = TABS.find((t) => t.id === tab)!;
+  const extra=TABS.slice(6).some(t=>t.id===tab);const allowed=(!extra&&!online)||(online&&(!permissions[tab]||perms.has(permissions[tab])));
 
   return (
     <div className="app gestao">
@@ -135,7 +148,7 @@ export default function GestaoApp() {
           </div>
         </div>
         <nav className="mainnav" aria-label="Gestão">
-          {TABS.map(({ id, label, icon: Icon }) => (
+          {TABS.slice(0,6).filter(t=>!online||!permissions[t.id]||perms.has(permissions[t.id])).map(({ id, label, icon: Icon }) => (
             <button key={id} className={'nav-item' + (tab === id ? ' active' : '')} aria-current={tab === id ? 'page' : undefined} onClick={() => go(id)}>
               <Icon size={16} />
               {label}
@@ -153,6 +166,7 @@ export default function GestaoApp() {
       </header>
 
       <main className="g-main">
+        {online&&<nav className="op-nav" aria-label="Operação">{TABS.slice(6).filter(t=>perms.has(permissions[t.id])).map(t=><button key={t.id} className={tab===t.id?"btn active":"btn"} onClick={()=>go(t.id)}>{t.label}</button>)}</nav>}
         <div className="g-head">
           <h1>{current.label}</h1>
           {showPeriod && (
@@ -168,13 +182,13 @@ export default function GestaoApp() {
           )}
         </div>
         {isDemo() && <p className="demo-banner">Dados de demonstração (fictícios). Com o servidor local ligado, aqui aparecem as vendas reais do caixa.</p>}
-        {!progress.dismissed && tab !== 'licenca' && (
+        {allowed && !extra && !progress.dismissed && tab !== 'licenca' && (
           <Onboarding facts={facts} onGo={go} onDismiss={() => setProgress((p) => ({ ...p, dismissed: true }))} />
         )}
 
-        {online && ((['contas', 'conciliacao'].includes(tab) && !perms.has('finance')) || (['painel', 'dre', 'relatorios'].includes(tab) && !perms.has('reports'))) ? (
-          <p className="hint warn">Seu perfil não tem acesso a esta área. Peça ao administrador a permissão de {['contas', 'conciliacao'].includes(tab) ? 'financeiro' : 'relatórios'}.</p>
-        ) : null}
+        {!allowed&&<p className="hint warn">Área indisponível para este perfil ou sem servidor local.</p>}
+        {allowed&&<>
+        {extra&&<Operacao key={tab} tab={tab}/>}
         {tab === 'painel' && <Painel sales={sales} accounts={state.accounts} period={period} today={today} go={go} />}
         {tab === 'contas' && <Contas state={state} today={today} mutate={mutate} />}
         {tab === 'conciliacao' && <Conciliacao state={state} mutate={mutate} />}
@@ -183,6 +197,7 @@ export default function GestaoApp() {
           <Relatorios sales={sales} accounts={state.accounts} period={period} notify={notify} onExported={() => setProgress((p) => ({ ...p, exported: true }))} />
         )}
         {tab === 'licenca' && <Licenca notify={notify} />}
+        </>}
       </main>
 
       {toast && (

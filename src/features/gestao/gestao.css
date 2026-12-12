@@ -174,3 +174,5 @@
   .g-main { overflow: visible; }
   .table-wrap { max-height: none; overflow: visible; }
 }
+
+.op-nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.op-nav .active{background:#166534;color:white}.op-form{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin:8px 0}.op-form label{display:grid;gap:5px;min-width:145px;font-size:13px}.op-form input:not([type=checkbox]),.op-form select,.op-table+input{padding:8px;border:1px solid #cbd5e1;border-radius:6px;max-width:260px}.op-table{overflow:auto}.op-table table{border-collapse:collapse;width:100%}.op-table td,.op-table th{padding:9px;border-bottom:1px solid #dbe3e9;text-align:left}.op-order{border-bottom:1px solid #ddd;padding:14px 0}.op-data{max-height:280px;overflow:auto;white-space:pre-wrap}
