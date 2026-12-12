@@ -5,24 +5,28 @@ import {
   Settings, ShoppingCart, Square, Tag, Trash2, User, UserPlus, Users, Wallet, X, ShoppingBasket,
   RotateCcw,
 } from 'lucide-react';
-import { CATALOG_BY_ID, CATEGORIES, PRODUCTS } from './data/catalog.ts';
+import { CATALOG_BY_ID as DEMO_CATALOG, CATEGORIES as DEMO_CATEGORIES, PRODUCTS as DEMO_PRODUCTS } from './data/catalog.ts';
 import {
   addItem, change, computeTotals, lineSubtotal, newSale, NO_DISCOUNT, removeItem, setDiscount, setQty,
 } from './domain/cart.ts';
 import { formatBRL, parseBRL, type Cents } from './domain/money.ts';
 import { filterProducts, findByEan, type SortKey } from './domain/search.ts';
-import type { CategoryId, PaymentMethod, Sale } from './domain/types.ts';
+import type { CategoryId, PaymentMethod, Sale, Product } from './domain/types.ts';
 import { CategoryIcon, ProductArt } from './components/ProductArt.tsx';
 import { Modal } from './components/Modal.tsx';
 import { useSession } from './auth/AuthGate.tsx';
-import { ApiError, command, newCommandId } from './api/client.ts';
+import { api, ApiError, command, newCommandId } from './api/client.ts';
 import { PaymentDialog } from './features/payments/PaymentDialog.tsx';
-import { loadPaymentSettings } from './features/payments/settings.ts';
+import { loadPaymentSettings, type PaymentSettings } from './features/payments/settings.ts';
 import type { CheckoutResult } from './features/payments/checkout.ts';
 import { METHOD_LABEL } from './features/cash/shift.ts';
 import { CashMoveDialog, CloseShiftDialog, OpenShiftDialog, useShift } from './features/cash/CashDialogs.tsx';
 
-const STORAGE_KEY = 'marketpdv:caixa:v1';
+import type { CatalogProduct } from './features/catalog/products.ts';
+import { resolveScan } from './features/catalog/products.ts';
+import type { Customer } from './features/customers/customers.ts';
+import { activePromotions, promotionDiscounts, type PromoRule } from './features/promotions/promotions.ts';
+const STORAGE_KEY = 'marketpdv:caixa:v2';
 const OPERATOR_LOCAL = 'João Silva';
 const REGISTER = 'Caixa 01';
 const CUSTOMERS_DEFAULT = ['Consumidor final', 'Maria Oliveira', 'Carlos Pereira'];
@@ -30,6 +34,7 @@ const CUSTOMERS_DEFAULT = ['Consumidor final', 'Maria Oliveira', 'Carlos Pereira
 
 interface Receipt {
   sale: Sale;
+  products?: Product[];
   method: PaymentMethod;
   /** Pagamento misto (P1). Cupons antigos só têm `method`/`received`. */
   payments?: { method: PaymentMethod; amount: number }[];
@@ -59,10 +64,10 @@ function demoState(): Persisted {
   return { sale, suspended: [], nextNumber: 155, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
 }
 
-function loadState(): Persisted {
+function loadState(key: string): Persisted {
   if (new URLSearchParams(location.search).has('demo')) return demoState();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (raw) return JSON.parse(raw) as Persisted;
   } catch { /* estado corrompido: começa do zero */ }
   return { sale: newSale(1), suspended: [], nextNumber: 2, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
@@ -81,10 +86,34 @@ declare global {
 export default function App() {
   const session = useSession();
   const OPERATOR = session.user?.name ?? OPERATOR_LOCAL;
-  const [state, setState] = useState<Persisted>(loadState);
+  const storageKey = STORAGE_KEY + ':' + (session.user?.id ?? 'demo');
+  const [state, setState] = useState<Persisted>(()=>loadState(storageKey));
+  const [realCatalog,setRealCatalog]=useState<CatalogProduct[]>([]);
+  const [realCustomers,setRealCustomers]=useState<Customer[]>([]);
+  const [promotions,setPromotions]=useState<PromoRule[]>([]);
+  const [ready,setReady]=useState(!session.online);
+  const [settings,setSettings]=useState<PaymentSettings>(()=>session.online?{...loadPaymentSettings(),pix:null,applyFees:false}:loadPaymentSettings());
+  const reload = useCallback(async()=>{
+    if(!session.online)return;
+    try {
+      const [p,c,promo,config]=await Promise.all([
+        api.get<{products:CatalogProduct[]}>('/api/products'),
+        api.get<{customers:Customer[]}>('/api/customers').catch(()=>({customers:[]})),
+        api.get<{promotions:PromoRule[]}>('/api/promotions'),
+        api.get<{pix:PaymentSettings['pix']}>('/api/checkout-settings')
+      ]);
+      setRealCatalog(p.products);setRealCustomers(c.customers.filter(x=>x.active));setPromotions(promo.promotions);setSettings(s=>({...s,pix:config.pix}));setReady(true);
+    } catch(e) {setReady(false);setToast((e as Error).message);}
+  },[session.online]);
+  useEffect(()=>{void reload();const t=setInterval(()=>void reload(),10000);return()=>clearInterval(t);},[reload]);
+  const PRODUCTS = useMemo<Product[]>(()=>session.online?realCatalog.filter(p=>p.active).map((p,i)=>({id:p.id,ean:p.eans[0]??'',eans:p.eans,code:p.code,name:p.name,detail:p.detail,category:p.category,price:p.price,unit:p.unit,salesRank:i})):DEMO_PRODUCTS,[session.online,realCatalog]);
+  const CATALOG_BY_ID = useMemo(()=>new Map(PRODUCTS.map(p=>[p.id,p])),[PRODUCTS]);
+  const CATEGORIES = useMemo(()=>session.online?[...new Set(PRODUCTS.map(p=>p.category))].sort().map(id=>({id,label:DEMO_CATEGORIES.find(c=>c.id===id)?.label??id})):DEMO_CATEGORIES,[session.online,PRODUCTS]);
   // Um commandId por venda em pagamento: repetir após falha de rede não duplica a venda.
   const saleCommandId = useRef<{ number: number; id: string } | null>(null);
-  const { sale, suspended, lastReceipt, customers } = state;
+  const finalizing = useRef(false);
+  const { sale, suspended, lastReceipt } = state;
+  const customers = session.online?['Consumidor final',...realCustomers.map(c=>c.name)]:state.customers;
 
   const [category, setCategory] = useState<CategoryId | 'todos'>('todos');
   const [query, setQuery] = useState('');
@@ -102,7 +131,7 @@ export default function App() {
     sale.discount.kind === 'percent' ? String(sale.discount.percent) : formatBRL(sale.discount.cents),
   );
   const [now, setNow] = useState(() => new Date());
-  const paymentSettings = useMemo(loadPaymentSettings, []);
+  const paymentSettings = settings;
   const cash = useShift(session.online);
   /** Com servidor local, vender exige turno aberto. */
   const needsShift = session.online && cash.info !== null && cash.info.shift === null;
@@ -111,8 +140,8 @@ export default function App() {
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  }, [state]);
+    localStorage.setItem(storageKey, JSON.stringify(state));
+  }, [state, storageKey]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 15_000);
@@ -128,8 +157,15 @@ export default function App() {
   const focusScanner = useCallback(() => requestAnimationFrame(() => eanRef.current?.focus()), []);
   useEffect(() => { if (modal === null) focusScanner(); }, [modal, focusScanner]);
 
-  const totals = useMemo(() => computeTotals(sale, CATALOG_BY_ID), [sale]);
-  const products = useMemo(() => filterProducts(PRODUCTS, { category, query, sort }), [category, query, sort]);
+  const totals = useMemo(() => {
+    const base=computeTotals(sale,CATALOG_BY_ID);
+    if(!session.online)return base;
+    const lines=sale.lines.flatMap(l=>{const p=CATALOG_BY_ID.get(l.productId);return p?[{sku:p.id,unit:p.unit??'un' as const,qty:Math.round(l.qty*1000),price:p.price}]:[]});
+    const promo=promotionDiscounts(lines,activePromotions(promotions,Date.now())).discounts.reduce((n,v)=>n+v,0);
+    const discount=Math.min(base.subtotal,base.discount+promo);
+    return {...base,discount,total:base.subtotal-discount};
+  }, [sale,CATALOG_BY_ID,promotions,session.online,now]);
+  const products = useMemo(() => filterProducts(PRODUCTS, { category, query, sort }), [category, query, sort, PRODUCTS]);
 
   const updateSale = (fn: (s: Sale) => Sale) => setState((st) => ({ ...st, sale: fn(st.sale) }));
 
@@ -151,13 +187,18 @@ export default function App() {
     e.preventDefault();
     const code = ean.trim();
     if (!code) return;
-    const p = findByEan(PRODUCTS, code);
+    let p: Product|undefined;
+    let qty=1;
+    try {
+      if(session.online){const hit=resolveScan(realCatalog,code);if(hit){p=CATALOG_BY_ID.get(hit.product.id);qty=hit.qty/1000;}}
+      else p=findByEan(PRODUCTS,code);
+    }catch(e){setEanError((e as Error).message);return;}
     if (!p) {
       setEanError(`Código ${code} não encontrado`);
       return;
     }
     setEanError(null);
-    updateSale((s) => addItem(s, p.id));
+    updateSale((s) => addItem(s, p.id, qty));
     setEan('');
   }
 
@@ -184,6 +225,8 @@ export default function App() {
   const hasItems = sale.lines.length > 0;
 
   function openPayment(m?: PaymentMethod) {
+    if (!ready) {setToast('Aguarde a conexão com o catálogo real');return;}
+    if (sale.lines.some(l=>!CATALOG_BY_ID.has(l.productId))) {setToast('Há produtos indisponíveis no carrinho; suspenda ou cancele e refaça a venda.');return;}
     if (m) setMethod(m);
     if (needsShift) { setToast('Abra o caixa antes de vender'); return; }
     if (!hasItems) { setToast('Adicione itens antes de receber o pagamento'); return; }
@@ -224,10 +267,15 @@ export default function App() {
 
   /** Grava a venda no servidor local (quando há sessão). Devolve o número oficial ou null se falhou. */
   async function recordSale(pay: CheckoutResult, approval?: { username: string; password: string }): Promise<number | null> {
-    if (saleCommandId.current?.number !== sale.number) saleCommandId.current = { number: sale.number, id: newCommandId() };
+    const pendingKey=storageKey+':pending';
+    if (saleCommandId.current?.number !== sale.number) {
+      try{const old=JSON.parse(localStorage.getItem(pendingKey)??'null');if(old?.number===sale.number&&typeof old.id==='string')saleCommandId.current=old;}catch{}
+      if(saleCommandId.current?.number!==sale.number)saleCommandId.current={number:sale.number,id:newCommandId()};
+    }
+    localStorage.setItem(pendingKey,JSON.stringify(saleCommandId.current));
     const items = sale.lines.flatMap((l) => {
       const p = CATALOG_BY_ID.get(l.productId);
-      return p ? [{ productId: p.id, ean: p.ean, name: `${p.name} ${p.detail}`.trim(), unitPrice: p.price, qty: l.qty * 1000 }] : [];
+      return p ? [{ productId: p.id, ean: p.ean || null, name: `${p.name} ${p.detail}`.trim(), unitPrice: p.price, qty: Math.round(l.qty * 1000) }] : [];
     });
     try {
       const r = await command<{ number: number }>(
@@ -248,18 +296,21 @@ export default function App() {
       if (e instanceof ApiError && e.needsApproval && !approval) {
         const a = await session.requestApproval(e.message);
         if (a) {
-          // Com aprovação o conteúdo muda: precisa de um commandId novo.
-          saleCommandId.current = { number: sale.number, id: newCommandId() };
+          // A aprovação é excluída do hash do comando: mantém a mesma chave.
           return recordSale(pay, a);
         }
         return null;
       }
+      if(e instanceof ApiError && e.status>=400 && e.status<500 && e.status!==409){saleCommandId.current=null;localStorage.removeItem(pendingKey);}
       setToast(e instanceof Error ? e.message : 'Não foi possível gravar a venda');
       return null;
     }
   }
 
   async function finalize(pay: CheckoutResult): Promise<boolean> {
+    if(finalizing.current)return false;
+    finalizing.current=true;
+    try {
     const received = pay.payments.reduce((n, p) => n + (p.method === 'dinheiro' ? pay.cashReceived : p.amount), 0);
     let number = sale.number;
     if (session.online) {
@@ -269,6 +320,7 @@ export default function App() {
     }
     const r: Receipt = {
       sale: { ...sale, number },
+      products: sale.lines.flatMap(l=>{const p=CATALOG_BY_ID.get(l.productId);return p?[p]:[]}),
       method: pay.payments[0]?.method ?? method,
       payments: pay.payments.map((p) => ({ method: p.method, amount: p.amount })),
       installments: pay.cardPlan?.installments,
@@ -280,7 +332,10 @@ export default function App() {
       at: new Date().toISOString(),
     };
     saleCommandId.current = null;
-    setState((st) => startNextSale(session.online ? { ...st, nextNumber: number + 1 } : st, { lastReceipt: r }));
+    const next = startNextSale(session.online ? { ...state, nextNumber: number + 1 } : state,{lastReceipt:r});
+    localStorage.setItem(storageKey,JSON.stringify(next));
+    localStorage.removeItem(storageKey+':pending');
+    setState(next);
     resetDiscountInputs();
     setMethod('dinheiro');
     setModal(null);
@@ -290,6 +345,7 @@ export default function App() {
         (r.change > 0 ? `. Troco: ${formatBRL(r.change)}` : ''),
     );
     return true;
+    } finally {finalizing.current=false;}
   }
 
   // Atalhos de teclado do caixa.
@@ -316,7 +372,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const comingSoon = (label: string) => () => setToast(`${label}: disponível em breve`);
+
 
   const dateLabel = now.toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
     .replace(/^./, (c) => c.toUpperCase()).replace(/\./g, '');
@@ -335,10 +391,10 @@ export default function App() {
         </div>
         <nav className="mainnav" aria-label="Módulos">
           <button className="nav-item active" aria-current="page"><Wallet size={16} />Caixa</button>
-          <button className="nav-item" onClick={comingSoon('Produtos')}><Package size={16} />Produtos</button>
-          <button className="nav-item" onClick={comingSoon('Clientes')}><Users size={16} />Clientes</button>
+          <button className="nav-item" onClick={()=>{location.hash='#/gestao/produtos';}}><Package size={16} />Produtos</button>
+          <button className="nav-item" onClick={()=>{location.hash='#/gestao/clientes';}}><Users size={16} />Clientes</button>
           <button className="nav-item" onClick={() => { location.hash = '#/gestao/painel'; }}><ChartNoAxesColumn size={16} />Relatórios</button>
-          <button className="nav-item" onClick={comingSoon('Configurações')}><Settings size={16} />Configurações</button>
+          <button className="nav-item" onClick={()=>{location.hash='#/gestao/dispositivos';}}><Settings size={16} />Configurações</button>
         </nav>
         <div className="topbar-right">
           <button className="icon-btn" aria-label="Notificações" onClick={() => setToast('Nenhuma notificação nova')}>
@@ -518,9 +574,9 @@ export default function App() {
                         </div>
                       </div>
                       <div className="stepper">
-                        <button aria-label={`Diminuir ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, l.qty - 1))}><Minus size={12} /></button>
+                        <button aria-label={`Diminuir ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, Math.round((l.qty - (p.unit==='kg'?0.1:1))*1000)/1000))}><Minus size={12} /></button>
                         <span aria-live="polite">{l.qty}</span>
-                        <button aria-label={`Aumentar ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, l.qty + 1))}><Plus size={12} /></button>
+                        <button aria-label={`Aumentar ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, Math.round((l.qty + (p.unit==='kg'?0.1:1))*1000)/1000))}><Plus size={12} /></button>
                       </div>
                       <span className="num">{formatBRL(p.price)}</span>
                       <strong className="num">{formatBRL(lineSubtotal(l, p))}</strong>
@@ -663,7 +719,11 @@ export default function App() {
       {modal === 'customer' && (
         <CustomerDialog
           onClose={() => setModal(null)}
-          onSave={(name) => {
+          onSave={async (name) => {
+            if(session.online){
+              try {await command('customer.save',{id:newCommandId(),name,cpf:'',phone:'',addresses:[],creditLimit:0,active:true});await reload();}
+              catch(e){setToast((e as Error).message);return;}
+            }
             setState((st) => ({
               ...st,
               customers: st.customers.includes(name) ? st.customers : [...st.customers, name],
@@ -730,7 +790,7 @@ function ReceiptView({ r }: { r: Receipt }) {
       <p>{saleNo(r.sale.number)} · {new Date(r.at).toLocaleString('pt-BR')}<br />Cliente: {r.sale.customer}</p>
       <hr />
       {r.sale.lines.map((l) => {
-        const p = CATALOG_BY_ID.get(l.productId);
+        const p = r.products?.find(p=>p.id===l.productId) ?? DEMO_CATALOG.get(l.productId);
         if (!p) return null;
         return (
           <div key={l.productId} className="r-line">

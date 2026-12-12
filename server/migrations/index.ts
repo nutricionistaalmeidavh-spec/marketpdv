@@ -8,10 +8,12 @@ import rede from './0300_rede.ts';
 import comissoes from './0310_comissoes.ts';
 import financeiro from './0200_financeiro.ts';
 
+import snapshots from './0400_snapshots.ts';
+
 export interface Migration {
   version: number;
   name: string;
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes];
+export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots];

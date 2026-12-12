@@ -158,3 +158,6 @@ registerRoute({
     return ask({ enabled: s.enabled, provider }, b.pergunta, port('storeSummary')(db, b.de, b.ate));
   },
 });
+
+// Configuração pública ao operador: nunca expõe credenciais do PSP.
+registerRoute({method:'GET',path:'/api/checkout-settings',permission:'sale',handler:({db})=>({pix:paymentSettings(db).pix})});

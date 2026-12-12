@@ -38,7 +38,7 @@ export interface Totals {
 }
 
 export function lineSubtotal(line: CartLine, product: Product): Cents {
-  return product.price * line.qty;
+  return Math.round(product.price * Math.round(line.qty * 1000) / 1000);
 }
 
 export function computeTotals(sale: Sale, catalog: Map<string, Product>): Totals {

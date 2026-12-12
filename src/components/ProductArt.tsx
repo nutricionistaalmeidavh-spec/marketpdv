@@ -18,12 +18,12 @@ const ART: Record<CategoryId, { icon: LucideIcon; bg: string; fg: string }> = {
 };
 
 export function CategoryIcon({ category, size = 17 }: { category: CategoryId; size?: number }) {
-  const Icon = ART[category].icon;
+  const Icon = (ART[category] ?? ART.mercearia).icon;
   return <Icon size={size} strokeWidth={1.75} aria-hidden="true" />;
 }
 
 export function ProductArt({ category, size = 56 }: { category: CategoryId; size?: number }) {
-  const { icon: Icon, bg, fg } = ART[category];
+  const { icon: Icon, bg, fg } = ART[category] ?? ART.mercearia;
   return (
     <span className="product-art" style={{ background: bg, color: fg, width: size, height: size }} aria-hidden="true">
       <Icon size={Math.round(size * 0.5)} strokeWidth={1.75} />

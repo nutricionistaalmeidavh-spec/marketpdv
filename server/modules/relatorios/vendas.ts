@@ -77,16 +77,16 @@ export function loadSales(db: Db, fromMs: number, toMs: number): SaleRecord[] {
         const p = products.get(i.product_id as string);
         const demo = CATALOG_BY_ID.get(i.product_id as string);
         const qtyMilli = i.qty as number;
-        const unit = (p?.unit === 'kg' || p?.unit === 'l' ? p.unit : demo?.detail === 'kg' ? 'kg' : 'un') as 'un' | 'kg' | 'l';
+        const unit = ((i.unit_snapshot ?? p?.unit) === 'kg' || (i.unit_snapshot ?? p?.unit) === 'l' ? (i.unit_snapshot ?? p?.unit) : demo?.detail === 'kg' ? 'kg' : 'un') as 'un' | 'kg' | 'l';
         return {
           productId: i.product_id as string,
           code: (i.ean as string) || (i.product_id as string),
           name: i.name as string,
-          category: p?.category ?? CATEGORY_LABEL.get(demo?.category ?? '') ?? 'Sem categoria',
+          category: (i.category_snapshot as string|null) ?? p?.category ?? CATEGORY_LABEL.get(demo?.category ?? '') ?? 'Sem categoria',
           qtyMilli,
           unit,
           gross: i.total as number,
-          cost: p?.cost == null ? null : Math.round(((p.cost as number) * qtyMilli) / 1000),
+          cost: typeof i.cost_snapshot==='number'?i.cost_snapshot:null,
         };
       }),
     } satisfies SaleRecord;

@@ -1,12 +1,13 @@
 import type { Cents } from './money.ts';
 
-export type CategoryId =
-  | 'mercearia' | 'bebidas' | 'higiene' | 'limpeza' | 'frios'
-  | 'padaria' | 'hortifruti' | 'congelados' | 'pet';
+export type CategoryId = string;
 
 export interface Product {
   id: string;
   ean: string;
+  eans?: string[];
+  code?: string;
+  unit?: 'un' | 'kg';
   name: string;
   detail: string; // embalagem/volume, ex.: "2 L", "5 kg"
   category: CategoryId;

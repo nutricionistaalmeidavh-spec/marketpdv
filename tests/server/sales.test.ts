@@ -5,11 +5,13 @@ import '../../server/commands/index.ts';
 import { getSale } from '../../server/commands/sales.ts';
 import { cmd, freshDb, makeUser, openCash, PASS } from './helpers.ts';
 
+function seed(db:ReturnType<typeof freshDb>) {const admin=makeUser(db,'seed','admin');for(const i of venda().items)executeCommand(db,admin,cmd('product.save',{id:i.productId,code:i.productId,eans:[],name:i.name,detail:'',category:'mercearia',price:i.unitPrice,cost:0,unit:'un',minStock:0,active:true}));}
+
 // Venda da imagem de referência: R$ 54,96 com 5 itens.
 const venda = (extra: Record<string, unknown> = {}) => ({
   customer: 'Consumidor final',
   items: [
-    { productId: 'p01', ean: '7891000100103', name: 'Arroz Tipo 1 5 kg', unitPrice: 2499, qty: 1000 },
+    { productId: 'p01', name: 'Arroz Tipo 1 5 kg', unitPrice: 2499, qty: 1000 },
     { productId: 'p03', name: 'Óleo de Soja 900 ml', unitPrice: 799, qty: 1000 },
     { productId: 'p02', name: 'Feijão Carioca 1 kg', unitPrice: 899, qty: 2000 },
     { productId: 'p06', name: 'Leite Integral 1 L', unitPrice: 400, qty: 1000 },
@@ -19,7 +21,7 @@ const venda = (extra: Record<string, unknown> = {}) => ({
 });
 
 test('venda é gravada com número sequencial, itens e troco', () => {
-  const db = freshDb();
+  const db = freshDb(); seed(db);
   const ana = makeUser(db, 'ana', 'cashier');
   openCash(db, ana);
   const r1 = executeCommand(db, ana, cmd('sale.finalize', venda())).result as any;
@@ -35,7 +37,7 @@ test('venda é gravada com número sequencial, itens e troco', () => {
 });
 
 test('reenvio da mesma venda não duplica', () => {
-  const db = freshDb();
+  const db = freshDb(); seed(db);
   const ana = makeUser(db, 'ana', 'cashier');
   openCash(db, ana);
   const c = cmd('sale.finalize', venda());
@@ -45,7 +47,7 @@ test('reenvio da mesma venda não duplica', () => {
 });
 
 test('venda é imutável no banco', () => {
-  const db = freshDb();
+  const db = freshDb(); seed(db);
   const ana = makeUser(db, 'ana', 'cashier');
   openCash(db, ana);
   executeCommand(db, ana, cmd('sale.finalize', venda()));
@@ -54,7 +56,7 @@ test('venda é imutável no banco', () => {
 });
 
 test('pagamento insuficiente, troco no cartão e desconto acima do subtotal são recusados', () => {
-  const db = freshDb();
+  const db = freshDb(); seed(db);
   const gil = makeUser(db, 'gil', 'manager');
   openCash(db, gil);
   assert.throws(() => executeCommand(db, gil, cmd('sale.finalize', venda({ payments: [{ method: 'pix', amount: 100 }] }))), /não cobre/);
@@ -67,7 +69,7 @@ test('pagamento insuficiente, troco no cartão e desconto acima do subtotal são
 });
 
 test('pagamento misto com troco do dinheiro', () => {
-  const db = freshDb();
+  const db = freshDb(); seed(db);
   const ana = makeUser(db, 'ana', 'cashier');
   openCash(db, ana);
   const r = executeCommand(db, ana, cmd('sale.finalize', venda({ payments: [{ method: 'pix', amount: 3000 }, { method: 'dinheiro', amount: 3000 }] }))).result as any;
@@ -75,7 +77,7 @@ test('pagamento misto com troco do dinheiro', () => {
 });
 
 test('desconto do caixa exige aprovação de quem pode dar desconto', () => {
-  const db = freshDb();
+  const db = freshDb(); seed(db);
   const ana = makeUser(db, 'ana', 'cashier');
   openCash(db, ana);
   makeUser(db, 'gil', 'manager');
@@ -86,7 +88,7 @@ test('desconto do caixa exige aprovação de quem pode dar desconto', () => {
 });
 
 test('cancelamento é um registro novo, com motivo, e só uma vez', () => {
-  const db = freshDb();
+  const db = freshDb(); seed(db);
   const ana = makeUser(db, 'ana', 'cashier');
   openCash(db, ana);
   const gil = makeUser(db, 'gil', 'manager');
