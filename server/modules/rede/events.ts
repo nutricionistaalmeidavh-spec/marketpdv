@@ -1,6 +1,6 @@
 // Barramento simples de "algo mudou". Comandos chamam emitChange depois de gravar; o servidor de
 // tempo real repassa aos caixas e celulares conectados. Sem listener (LAN desligada), não faz nada.
-export type Topic = 'produtos' | 'estoque' | 'precos' | 'caixas' | 'vendas' | 'dispositivos';
+export type Topic = 'produtos' | 'estoque' | 'precos' | 'caixas' | 'vendas' | 'dispositivos' | 'clientes' | 'configuracoes' | 'financeiro' | 'compras';
 
 type Listener = (topics: Topic[]) => void;
 const listeners = new Set<Listener>();

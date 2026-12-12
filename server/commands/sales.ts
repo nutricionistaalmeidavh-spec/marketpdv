@@ -82,7 +82,7 @@ export interface SaleSummary {
 }
 
 function verifyCatalog(db:Db,s:SaleInput,now:number) {
-  const catalog=new Map(loadCatalog(db).map(p=>[p.id,p]));
+  const catalog=new Map(loadCatalog(db,s.items.map(i=>i.productId)).map(p=>[p.id,p]));
   const seen=new Set<string>();
   const products=s.items.map(i=>{
     const p=catalog.get(i.productId);

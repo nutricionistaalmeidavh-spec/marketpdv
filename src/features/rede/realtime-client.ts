@@ -3,7 +3,7 @@
  * O servidor só avisa "mudou X na revisão N"; quem decide o que recarregar é o app.
  * Se a revisão pular (ficou offline e perdeu avisos), pede recarga completa.
  */
-export type Topic = 'produtos' | 'estoque' | 'precos' | 'caixas' | 'vendas' | 'dispositivos';
+export type Topic = 'produtos' | 'estoque' | 'precos' | 'caixas' | 'vendas' | 'dispositivos' | 'clientes' | 'configuracoes' | 'financeiro' | 'compras';
 export type Status = 'conectando' | 'online' | 'offline' | 'revogado';
 
 export interface SocketLike {

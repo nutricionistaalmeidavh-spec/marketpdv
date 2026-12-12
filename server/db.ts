@@ -142,6 +142,6 @@ export function getSetting<T>(db: Db, key: string, fallback: T): T {
 
 export function setSetting(db: Db, key: string, value: unknown): void {
   db.prepare(
-    'INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    'INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value IS NOT excluded.value',
   ).run(key, JSON.stringify(value));
 }

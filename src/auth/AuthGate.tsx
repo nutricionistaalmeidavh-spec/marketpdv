@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { KeyRound, LogIn, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { api, ApiError, type SessionUser } from '../api/client.ts';
+import {cachedReads} from '../api/read-cache.ts';
 import { Modal } from '../components/Modal.tsx';
 
 export interface Approval {
@@ -35,6 +36,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const [approval, setApproval] = useState<{ reason: string; resolve: (a: Approval | null) => void } | null>(null);
 
   const refresh = useCallback(async () => {
+    cachedReads.invalidate();
     try {
       const s = await api.get<{ setup: boolean; user: SessionUser | null }>('/api/auth/status');
       setUser(s.user);
@@ -51,7 +53,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
     else void refresh();
   }, [refresh]);
 
-  const logout=useCallback(()=>void api.post('/api/auth/logout').finally(()=>(setUser(null),setStage('login'))),[]);
+  const logout=useCallback(()=>void api.post('/api/auth/logout').finally(()=>(cachedReads.invalidate(),setUser(null),setStage('login'))),[]);
   const requestApproval=useCallback((reason:string)=>new Promise<Approval|null>(resolve=>setApproval({reason,resolve})),[]);
   const online=stage==='ready';
   const session=useMemo<Session>(()=>({user,online,logout,requestApproval}),[user,online,logout,requestApproval]);

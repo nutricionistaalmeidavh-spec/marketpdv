@@ -63,7 +63,7 @@ registerCommand({action:'sale.return',permission:'return',parse,run:runReturn,en
 export function exchangeQuote(db:Db,saleId:string,lines:{itemId:string,qty:number,restock?:boolean}[],replacement:{sku:string,qty:number},now=Date.now()){
  const returned=previewReturn(db,saleId,lines);
  check(returned.payments.every(p=>p.method==='dinheiro'),'Troca com crédito direto disponível para devolução em dinheiro; demais formas exigem estorno externo separado');
- const product=loadCatalog(db).find(p=>p.id===replacement.sku&&p.active);check(product,'Produto de troca indisponível');
+ const product=loadCatalog(db,[replacement.sku]).find(p=>p.active);check(product,'Produto de troca indisponível');
  const q=replacement.qty;check(Number.isSafeInteger(q)&&q>0&&q<=1000000&&(product.unit==='kg'||q%1000===0),'Quantidade de troca inválida');
  const subtotal=Math.round(product.price*q/1000);const discount=promotionDiscounts([{sku:product.id,unit:product.unit,qty:product.unit==='kg'?q:q/1000,price:product.price}],activePromotions(loadPromotions(db),now)).discounts[0]??0;
  const total=subtotal-discount;check(total>0,'Produto de troca sem valor');return {returned,product,qty:q,total,discount,difference:total-returned.amount};

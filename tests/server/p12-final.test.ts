@@ -1,0 +1,12 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {freshDb,makeUser,cmd,openCash} from './helpers.ts';
+import {executeCommand} from '../../server/commands.ts';
+import {loadCatalog,loadCashBook,saveProduct} from '../../server/modules/p1/repo.ts';
+import {setSetting} from '../../server/db.ts';
+import {setQty,removeItem,setDiscount,newSale,addItem} from '../../src/domain/cart.ts';
+const product={id:'p',code:'p',eans:['7891234567890'],name:'Arroz',detail:'',category:'mercearia',price:1000,cost:500,unit:'un' as const,minStock:0,active:true,parentId:null,tracksLots:false};
+test('cadastro e configuração idênticos não escrevem novamente',()=>{const db=freshDb();try{saveProduct(db,product,100);setSetting(db,'test',{a:1});const before=db.prepare('SELECT total_changes() n').get()?.n;saveProduct(db,product,200);setSetting(db,'test',{a:1});assert.equal(db.prepare('SELECT total_changes() n').get()?.n,before);assert.equal(db.prepare('SELECT updated_at FROM products WHERE id=?').get('p')?.updated_at,100);}finally{db.close();}});
+test('carrinho mantém referência quando não há mudança efetiva',()=>{const s=addItem(newSale(1),'p');assert.equal(setQty(s,'p',1),s);assert.equal(removeItem(s,'missing'),s);assert.equal(setDiscount(s,{kind:'value',cents:0}),s);});
+test('catálogo recortado retorna apenas SKUs solicitados',()=>{const db=freshDb();try{saveProduct(db,product,100);saveProduct(db,{...product,id:'q',code:'q',eans:[]},100);assert.deepEqual(loadCatalog(db,['p']).map(p=>p.id),['p']);assert.deepEqual(loadCatalog(db,[]),[]);}finally{db.close();}});
+test('turno recortado para venda não materializa histórico',()=>{const db=freshDb();try{const u=makeUser(db,'admin','admin');openCash(db,u,0);executeCommand(db,u,cmd('cash.move',{kind:'suprimento',amount:100,reason:'Teste'}));assert.equal(loadCashBook(db,u.id).moves.length,1);assert.equal(loadCashBook(db,u.id,false).moves.length,0);}finally{db.close();}});

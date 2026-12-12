@@ -36,7 +36,7 @@ export const CashCatalog=memo(function CashCatalog({catalog,categories,operatorI
   const [visibleCount,setVisibleCount]=useState(80);
   const [favorites,setFavorites]=useState(()=>readFavorites(localStorage,operatorId));
   const [favoriteOnly,setFavoriteOnly]=useState(false);
-  useEffect(()=>{try{localStorage.setItem('marketpdv:favoritos:'+operatorId,JSON.stringify(favorites));}catch{}},[favorites,operatorId]);
+  useEffect(()=>{try{const key='marketpdv:favoritos:'+operatorId,value=JSON.stringify(favorites);if(localStorage.getItem(key)!==value)localStorage.setItem(key,value);}catch{}},[favorites,operatorId]);
   useEffect(()=>setVisibleCount(80),[category,query,sort]);
   const products=useMemo(()=>filterProducts(catalog,{category,query,sort}).filter(p=>!favoriteOnly||favorites.includes(p.id)),[catalog,category,query,sort,favoriteOnly,favorites]);
   const favorite=useCallback((id:string)=>setFavorites(old=>old.includes(id)||old.length<12?toggleFavorite(old,id):old),[]);
