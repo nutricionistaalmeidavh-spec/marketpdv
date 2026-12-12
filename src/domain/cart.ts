@@ -19,14 +19,19 @@ export function addItem(sale: Sale, productId: string, qty = 1): Sale {
 /** Define a quantidade; zero ou menos remove o item. */
 export function setQty(sale: Sale, productId: string, qty: number): Sale {
   if (qty <= 0) return removeItem(sale, productId);
+  const old=sale.lines.find(l=>l.productId===productId);
+  if(!old||old.qty===qty)return sale;
   return { ...sale, lines: sale.lines.map((l) => (l.productId === productId ? { ...l, qty } : l)) };
 }
 
 export function removeItem(sale: Sale, productId: string): Sale {
+  if(!sale.lines.some(l=>l.productId===productId))return sale;
   return { ...sale, lines: sale.lines.filter((l) => l.productId !== productId) };
 }
 
 export function setDiscount(sale: Sale, discount: Discount): Sale {
+  if(sale.discount.kind==='value'&&discount.kind==='value'&&sale.discount.cents===discount.cents)return sale;
+  if(sale.discount.kind==='percent'&&discount.kind==='percent'&&sale.discount.percent===discount.percent)return sale;
   return { ...sale, discount };
 }
 

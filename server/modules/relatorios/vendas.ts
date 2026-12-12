@@ -32,15 +32,16 @@ export function loadSales(db: Db, fromMs: number, toMs: number): SaleRecord[] {
   const items = new Map<string, Row[]>();
   const pays = new Map<string, Row[]>();
   const refunds=new Map<string,Row[]>();
+  const append=(map:Map<string,Row[]>,r:Row)=>{const key=String(r.sale_id);const list=map.get(key)??[];list.push(r);map.set(key,list);};
   // Em lotes para não estourar o limite de parâmetros do SQLite.
   for (let i = 0; i < ids.length; i += 500) {
     const chunk = ids.slice(i, i + 500);
     const marks = chunk.map(() => '?').join(',');
     for (const r of db.prepare(`SELECT * FROM sale_items WHERE sale_id IN (${marks}) ORDER BY sale_id, line`).all(...chunk) as Row[])
-      items.set(r.sale_id as string, [...(items.get(r.sale_id as string) ?? []), r]);
+      append(items,r);
     for (const r of db.prepare(`SELECT * FROM sale_payments WHERE sale_id IN (${marks}) ORDER BY sale_id, line`).all(...chunk) as Row[])
-      pays.set(r.sale_id as string, [...(pays.get(r.sale_id as string) ?? []), r]);
-    for(const r of db.prepare(`SELECT * FROM sale_returns WHERE sale_id IN (${marks})`).all(...chunk) as Row[])refunds.set(r.sale_id as string,[...(refunds.get(r.sale_id as string)??[]),r]);
+      append(pays,r);
+    for(const r of db.prepare(`SELECT * FROM sale_returns WHERE sale_id IN (${marks})`).all(...chunk) as Row[])append(refunds,r);
   }
 
   const products = new Map<string, { category: string | null; cost: number | null; unit: string | null }>();

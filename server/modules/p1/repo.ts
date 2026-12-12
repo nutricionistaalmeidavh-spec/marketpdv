@@ -35,10 +35,10 @@ const toShift = (r: Row): Shift => ({
 const toMove = (r: Row): CashMove => ({ id: r.id, shiftId: r.shift_id, kind: r.kind, method: r.method, amount: r.amount, reason: r.reason, ref: r.ref, at: r.at });
 
 /** Turno aberto do terminal e seus movimentos (é tudo que as regras de caixa precisam). */
-export function loadCashBook(db: Db, terminal: string): CashBook {
+export function loadCashBook(db: Db, terminal: string, includeMoves = true): CashBook {
   const open = db.prepare('SELECT * FROM cash_shifts WHERE terminal = ? AND closed_at IS NULL').all(terminal) as Row[];
   const shifts = open.map(toShift);
-  const moves = shifts.length
+  const moves = includeMoves && shifts.length
     ? (db.prepare('SELECT * FROM cash_moves WHERE shift_id = ? ORDER BY at, rowid').all(shifts[0].id) as Row[]).map(toMove)
     : [];
   return { shifts, moves };
@@ -67,13 +67,19 @@ export function saveCashBook(db: Db, before: CashBook, after: CashBook, userId: 
 }
 
 // ---------- Produtos ----------
-export function loadCatalog(db: Db): CatalogProduct[] {
-  const eans = new Map<string, string[]>();
-  for (const r of db.prepare('SELECT ean, product_id FROM product_eans ORDER BY rowid').all() as Row[])
-    eans.set(r.product_id, [...(eans.get(r.product_id) ?? []), r.ean]);
-  return (db.prepare('SELECT * FROM products ORDER BY name').all() as Row[]).map((r) => ({
-    id: r.id, code: r.code, eans: eans.get(r.id) ?? [], name: r.name, detail: r.detail, category: r.category, price: r.price, cost: r.cost,
-    unit: r.unit, minStock: r.min_stock, active: r.active === 1, parentId: r.parent_id, tracksLots: r.tracks_lots === 1,
+export function loadCatalog(db: Db, ids?: readonly string[]): CatalogProduct[] {
+  if(ids && !ids.length)return [];
+  if(ids && ids.length>500)return [...new Set(ids)].reduce<CatalogProduct[]>((out,_,i,all)=>{if(i%500===0)out.push(...loadCatalog(db,all.slice(i,i+500)));return out;},[]).sort((a,b)=>a.name.localeCompare(b.name));
+  const where=ids?' WHERE product_id IN ('+ids.map(()=>'?').join(',')+')':'';
+  const productWhere=ids?' WHERE id IN ('+ids.map(()=>'?').join(',')+')':'';
+  const args=ids??[];
+  const eans=new Map<string,string[]>();
+  for(const r of db.prepare('SELECT ean, product_id FROM product_eans'+where+' ORDER BY rowid').all(...args) as Row[]){
+    const list=eans.get(r.product_id)??[];list.push(r.ean);eans.set(r.product_id,list);
+  }
+  return (db.prepare('SELECT * FROM products'+productWhere+' ORDER BY name').all(...args) as Row[]).map(r=>({
+    id:r.id,code:r.code,eans:eans.get(r.id)??[],name:r.name,detail:r.detail,category:r.category,price:r.price,cost:r.cost,
+    unit:r.unit,minStock:r.min_stock,active:r.active===1,parentId:r.parent_id,tracksLots:r.tracks_lots===1,
   }));
 }
 
@@ -81,19 +87,21 @@ export function saveProduct(db: Db, p: CatalogProduct, now: number): void {
   db.prepare(
     `INSERT INTO products(id,code,name,detail,category,price,cost,unit,min_stock,active,parent_id,tracks_lots,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET code=excluded.code,name=excluded.name,detail=excluded.detail,category=excluded.category,price=excluded.price,cost=excluded.cost,
-     unit=excluded.unit,min_stock=excluded.min_stock,active=excluded.active,parent_id=excluded.parent_id,tracks_lots=excluded.tracks_lots,updated_at=excluded.updated_at`,
+     unit=excluded.unit,min_stock=excluded.min_stock,active=excluded.active,parent_id=excluded.parent_id,tracks_lots=excluded.tracks_lots,updated_at=excluded.updated_at
+     WHERE (products.code,products.name,products.detail,products.category,products.price,products.cost,products.unit,products.min_stock,products.active,products.parent_id,products.tracks_lots) IS NOT (excluded.code,excluded.name,excluded.detail,excluded.category,excluded.price,excluded.cost,excluded.unit,excluded.min_stock,excluded.active,excluded.parent_id,excluded.tracks_lots)`,
   ).run(p.id, p.code, p.name, p.detail, p.category, p.price, p.cost, p.unit, p.minStock, p.active ? 1 : 0, p.parentId ?? null, p.tracksLots ? 1 : 0, now);
   // EANs são cadastro (não movimento): a lista é substituída por um conjunto novo.
   const current = (db.prepare('SELECT ean FROM product_eans WHERE product_id = ?').all(p.id) as Row[]).map((r) => r.ean as string);
   const del = db.prepare('DELETE FROM product_eans WHERE ean = ?');
   for (const e of current) if (!p.eans.includes(e)) del.run(e);
   const ins = db.prepare('INSERT OR IGNORE INTO product_eans(ean, product_id) VALUES(?,?)');
-  for (const e of p.eans) ins.run(e, p.id);
+  for (const e of p.eans) if(!current.includes(e)) ins.run(e, p.id);
 }
 
 // ---------- Estoque ----------
 export function loadStock(db: Db, skus: readonly string[]): StockBook {
   if (!skus.length) return { lots: [], moves: [], avgCost: {} };
+  if(skus.length>500){const out:StockBook={lots:[],moves:[],avgCost:{}};const ids=[...new Set(skus)];for(let i=0;i<ids.length;i+=500){const part=loadStock(db,ids.slice(i,i+500));out.lots.push(...part.lots);out.moves.push(...part.moves);Object.assign(out.avgCost,part.avgCost);}return out;}
   const marks = skus.map(() => '?').join(',');
   const lots: Lot[] = (db.prepare(`SELECT * FROM stock_lots WHERE sku IN (${marks})`).all(...skus) as Row[]).map((r) => ({
     id: r.id, sku: r.sku, lot: r.lot, manufactured: r.manufactured, expires: r.expires, cost: r.cost, receivedAt: r.received_at,
@@ -109,6 +117,7 @@ export function loadStock(db: Db, skus: readonly string[]): StockBook {
 /** Recorte de saldos para cálculo de novos movimentos; não usar para exibir histórico. */
 export function loadStockSnapshot(db: Db, skus: readonly string[]): StockBook {
   if (!skus.length) return { lots: [], moves: [], avgCost: {} };
+  if(skus.length>500){const out:StockBook={lots:[],moves:[],avgCost:{}};const ids=[...new Set(skus)];for(let i=0;i<ids.length;i+=500){const part=loadStockSnapshot(db,ids.slice(i,i+500));out.lots.push(...part.lots);out.moves.push(...part.moves);Object.assign(out.avgCost,part.avgCost);}return out;}
   const marks = skus.map(() => '?').join(',');
   const lots: Lot[] = (db.prepare(`SELECT * FROM stock_lots WHERE sku IN (${marks})`).all(...skus) as Row[]).map((r) => ({
     id: r.id, sku: r.sku, lot: r.lot, manufactured: r.manufactured, expires: r.expires, cost: r.cost, receivedAt: r.received_at,
@@ -143,8 +152,10 @@ export function loadPurchases(db: Db): PurchaseBook {
 }
 
 export function savePurchases(db: Db, before: PurchaseBook, after: PurchaseBook, now: number): void {
+  const oldSuppliers=new Map(before.suppliers.map(x=>[x.id,x]));
+  const oldPurchases=new Map(before.purchases.map(x=>[x.id,x]));
   for (const s of after.suppliers) {
-    const b = before.suppliers.find((x) => x.id === s.id);
+    const b = oldSuppliers.get(s.id);
     if (b && JSON.stringify(b) === JSON.stringify(s)) continue;
     db.prepare(
       `INSERT INTO suppliers(id,name,document,phone,email,active) VALUES(?,?,?,?,?,?)
@@ -152,7 +163,7 @@ export function savePurchases(db: Db, before: PurchaseBook, after: PurchaseBook,
     ).run(s.id, s.name, s.document, s.phone, s.email, s.active ? 1 : 0);
   }
   for (const p of after.purchases) {
-    const b = before.purchases.find((x) => x.id === p.id);
+    const b = oldPurchases.get(p.id);
     if (b && JSON.stringify(b) === JSON.stringify(p)) continue;
     db.prepare(
       `INSERT INTO purchases(id,supplier_id,data,status,created_at,updated_at) VALUES(?,?,?,?,?,?)
@@ -168,7 +179,7 @@ export function savePurchases(db: Db, before: PurchaseBook, after: PurchaseBook,
 export const loadPromotions = (db: Db): PromoRule[] => (db.prepare('SELECT data FROM promotions ORDER BY id').all() as Row[]).map((r) => JSON.parse(r.data));
 
 export function savePromotion(db: Db, r: PromoRule, now: number): void {
-  db.prepare('INSERT INTO promotions(id,data,active,updated_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,active=excluded.active,updated_at=excluded.updated_at').run(
+  db.prepare('INSERT INTO promotions(id,data,active,updated_at) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,active=excluded.active,updated_at=excluded.updated_at WHERE promotions.data IS NOT excluded.data OR promotions.active IS NOT excluded.active').run(
     r.id, JSON.stringify(r), r.active ? 1 : 0, now,
   );
 }
@@ -181,7 +192,8 @@ export const loadCustomers = (db: Db): Customer[] =>
 export function saveCustomer(db: Db, c: Customer, now: number): void {
   db.prepare(
     `INSERT INTO customers(id,name,cpf,phone,addresses,credit_limit,active,created_at) VALUES(?,?,?,?,?,?,?,?)
-     ON CONFLICT(id) DO UPDATE SET name=excluded.name,cpf=excluded.cpf,phone=excluded.phone,addresses=excluded.addresses,credit_limit=excluded.credit_limit,active=excluded.active`,
+     ON CONFLICT(id) DO UPDATE SET name=excluded.name,cpf=excluded.cpf,phone=excluded.phone,addresses=excluded.addresses,credit_limit=excluded.credit_limit,active=excluded.active
+     WHERE (customers.name,customers.cpf,customers.phone,customers.addresses,customers.credit_limit,customers.active) IS NOT (excluded.name,excluded.cpf,excluded.phone,excluded.addresses,excluded.credit_limit,excluded.active)`,
   ).run(c.id, c.name, c.cpf, c.phone, JSON.stringify(c.addresses), c.creditLimit, c.active ? 1 : 0, now);
 }
 
@@ -189,8 +201,9 @@ export const loadReceivables = (db: Db, customerId?: string): Receivable[] =>
   (db.prepare(`SELECT r.*,CASE WHEN f.id IS NULL THEN r.paid WHEN f.cancelled=1 THEN r.amount ELSE r.amount-f.amount+COALESCE((SELECT SUM(amount) FROM fin_settlements WHERE account_id=f.id),0) END AS effective_paid FROM receivables r LEFT JOIN fin_accounts f ON f.request_id=r.id ${customerId?'WHERE r.customer_id=?':''} ORDER BY r.due`).all(...(customerId?[customerId]:[])) as Row[]).map((r) => ({ id: r.id, customerId: r.customer_id, saleId: r.sale_id, amount: r.amount, paid: r.effective_paid, due: r.due, createdAt: r.created_at }));
 
 export function saveReceivables(db: Db, before: readonly Receivable[], after: readonly Receivable[]): void {
+  const old=new Map(before.map(x=>[x.id,x]));
   for (const r of after) {
-    const b = before.find((x) => x.id === r.id);
+    const b = old.get(r.id);
     if (!b)
       db.prepare('INSERT INTO receivables(id,customer_id,sale_id,amount,paid,due,created_at) VALUES(?,?,?,?,?,?,?)').run(r.id, r.customerId, r.saleId, r.amount, r.paid, r.due, r.createdAt);
     else if (b.paid !== r.paid) db.prepare('UPDATE receivables SET paid = ? WHERE id = ?').run(r.paid, r.id);
