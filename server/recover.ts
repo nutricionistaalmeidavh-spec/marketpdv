@@ -1,8 +1,10 @@
+import {salvageDatabase} from './salvage.ts';
 import {readFileSync} from 'node:fs';
 import {readVaultKey} from './vault.ts';
 import {recoverToNewDatabase,listBackups} from './backup.ts';
 const [dir,name,destination,keyFile]=process.argv.slice(2);
-if(!dir||!name||!destination){console.error('Uso: node server/recover.ts <pasta-backups> <nome> <novo-arquivo.db> [arquivo-chave]');process.exitCode=1;}
+if(dir==='--salvage'&&name&&destination){try{console.log(JSON.stringify(salvageDatabase({source:name,destination,sqlite:keyFile}),null,2));}catch(e){console.error(e instanceof Error?e.message:'Recuperação falhou');process.exitCode=1;}}
+else if(!dir||!name||!destination){console.error('Uso: node server/recover.ts <pasta-backups> <nome> <novo-arquivo.db> [arquivo-chave]');process.exitCode=1;}
 else try{
  const manifest=listBackups(dir).find(x=>x.name===name);
  const password=manifest?.encrypted&&manifest.protection!=='local'?readFileSync(0,'utf8').replace(/\r?\n$/,''):undefined;
