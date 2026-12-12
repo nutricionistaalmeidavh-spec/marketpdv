@@ -72,7 +72,7 @@ test('vendas do caixa viram registros de relatório (troco fora do dinheiro, can
   const gil = makeUser(db, 'gil', 'manager');
   seed(db);
   openCash(db, ana);
-  openCash(db,gil);
+  openCash(db,gil,6000);
   executeCommand(db, ana, cmd('sale.finalize', venda()));
   const r2 = executeCommand(db, ana, cmd('sale.finalize', venda([{ method: 'pix', amount: 2000 }, { method: 'dinheiro', amount: 3000 }]))).result as { id: string };
   executeCommand(db, gil, cmd('sale.cancel', { saleId: r2.id, reason: 'teste' }));

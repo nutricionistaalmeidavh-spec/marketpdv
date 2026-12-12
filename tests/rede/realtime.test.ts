@@ -19,7 +19,7 @@ function open(port: number, path: string, origin = `http://127.0.0.1:${port}`) {
   const msgs: any[] = [];
   const closed = new Promise<{ code: number; reason: string }>((res) => ws.on('close', (code, reason) => res({ code, reason: reason.toString() })));
   const errored = new Promise<Error>((res) => ws.on('error', res));
-  ws.on('message', (d) => msgs.push(JSON.parse(d.toString())));
+  ws.on('message', (d) => { const msg=JSON.parse(d.toString()); if(msg.type!=='heartbeat') msgs.push(msg); });
   const opened = new Promise<void>((res) => ws.on('open', () => res()));
   const next = async (n: number) => {
     for (let i = 0; i < 100 && msgs.length < n; i++) await new Promise((r) => setTimeout(r, 10));

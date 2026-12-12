@@ -160,7 +160,7 @@ export default function App() {
   const totals = useMemo(() => {
     const base=computeTotals(sale,CATALOG_BY_ID);
     if(!session.online)return base;
-    const lines=sale.lines.flatMap(l=>{const p=CATALOG_BY_ID.get(l.productId);return p?[{sku:p.id,unit:p.unit??'un' as const,qty:Math.round(l.qty*1000),price:p.price}]:[]});
+    const lines=sale.lines.flatMap(l=>{const p=CATALOG_BY_ID.get(l.productId);return p?[{sku:p.id,unit:p.unit??'un' as const,qty:p.unit==='kg'?Math.round(l.qty*1000):l.qty,price:p.price}]:[]});
     const promo=promotionDiscounts(lines,activePromotions(promotions,Date.now())).discounts.reduce((n,v)=>n+v,0);
     const discount=Math.min(base.subtotal,base.discount+promo);
     return {...base,discount,total:base.subtotal-discount};
@@ -666,7 +666,7 @@ export default function App() {
           customer={sale.customer}
           settings={paymentSettings}
           onClose={() => setModal(null)}
-          onConfirm={(r) => void finalize(r)}
+          onConfirm={finalize}
         />
       )}
       {needsShift && modal === null && (

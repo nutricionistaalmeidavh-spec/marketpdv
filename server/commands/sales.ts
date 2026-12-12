@@ -88,7 +88,7 @@ function verifyCatalog(db:Db,s:SaleInput,now:number) {
     check(i.ean===null||p.eans.includes(i.ean),'EAN não pertence ao produto');
     return p;
   });
-  const promo=promotionDiscounts(s.items.map((i,n)=>({sku:i.productId,qty:i.qty,price:i.unitPrice,unit:products[n].unit})),activePromotions(loadPromotions(db),now)).discounts.reduce((n,v)=>n+v,0);
+  const promo=promotionDiscounts(s.items.map((i,n)=>({sku:i.productId,qty:products[n].unit==='kg'?i.qty:i.qty/1000,price:i.unitPrice,unit:products[n].unit})),activePromotions(loadPromotions(db),now)).discounts.reduce((n,v)=>n+v,0);
   check(s.discount>=promo,'Promoção alterada; confira o carrinho');
   return {products,promo};
 }
@@ -135,7 +135,7 @@ registerCommand<SaleInput, SaleSummary>({
     const seller=s.sellerId??listSellers(db).find(x=>x.active&&x.userId===user.id)?.id;
     if(seller){
       const gross=s.items.map(i=>lineTotal(i.unitPrice,i.qty));
-      const discounts=allocateCents(gross,s.discount);
+      const discounts=s.discount?allocateCents(gross,s.discount):gross.map(()=>0);
       lancarComissaoVenda(db,{saleId:id,sellerId:seller,itens:products.map((p,n)=>({category:p.category,netCents:gross[n]-discounts[n]})),now});
     }
     return { id, number, total: t.total, change: t.change, createdAt: now, shortages };

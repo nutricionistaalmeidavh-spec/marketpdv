@@ -92,7 +92,7 @@ test('cancelamento é um registro novo, com motivo, e só uma vez', () => {
   const ana = makeUser(db, 'ana', 'cashier');
   openCash(db, ana);
   const gil = makeUser(db, 'gil', 'manager');
-  openCash(db, gil);
+  openCash(db, gil, 6000);
   const r = executeCommand(db, ana, cmd('sale.finalize', venda())).result as any;
   assert.throws(() => executeCommand(db, ana, cmd('sale.cancel', { saleId: r.id, reason: 'cliente desistiu' })), /não permite/);
   executeCommand(db, gil, cmd('sale.cancel', { saleId: r.id, reason: 'cliente desistiu' }));
