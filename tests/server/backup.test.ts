@@ -118,7 +118,8 @@ test('atualização com migrations novas faz backup antes', () => {
 test('rotas de backup: só administrador; restaurar exige confirmação e derruba sessões', async () => {
   const t = tmp();
   const db = openDb(t.dbPath);
-  const server = createLocalServer({ db, dbPath: t.dbPath, dataDir: t.dir, autoBackupEveryMs: 0 });
+  let current=db;
+  const server = createLocalServer({ db, dbPath: t.dbPath, dataDir: t.dir, autoBackupEveryMs: 0,onDbReplaced:d=>{current=d;} });
   const port = await listen(server, 0);
   const call = async (method: string, path: string, cookie: string, body?: unknown) => {
     const r = await fetch(`http://127.0.0.1:${port}${path}`, {
@@ -147,6 +148,7 @@ test('rotas de backup: só administrador; restaurar exige confirmação e derrub
     assert.equal((await call('GET', '/api/backups', again)).body.backups.length, 2);
   } finally {
     await new Promise((r) => server.close(r));
+    if(current.isOpen)current.close();
     t.done();
   }
 });

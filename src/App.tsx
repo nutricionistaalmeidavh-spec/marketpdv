@@ -274,6 +274,7 @@ export default function App() {
     if (!ready) {setToast('Aguarde a conexão com o catálogo real');return;}
     if (sale.lines.some(l=>!CATALOG_BY_ID.has(l.productId))) {setToast('Há produtos indisponíveis no carrinho; suspenda ou cancele e refaça a venda.');return;}
     if (m) setMethod(m);
+    if(session.online&&!cash.info){setToast('Não foi possível conferir o turno. Tente novamente.');void cash.refresh();return;}
     if (needsShift) { setToast('Abra o caixa antes de vender'); return; }
     if (!hasItems) { setToast('Adicione itens antes de receber o pagamento'); return; }
     if(session.online){const key=storageKey+':pending';let old:{number:number,id:string}|null=null;try{old=JSON.parse(localStorage.getItem(key)??'null')}catch{};if(old&&old.number!==sale.number){setToast('Confira a venda pendente antes de iniciar outra');return;}const current=old??{number:sale.number,id:newCommandId()};saleCommandId.current=current;localStorage.setItem(key,JSON.stringify(current));setCheckoutId(current.id);}

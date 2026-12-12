@@ -15,21 +15,23 @@ const dbPath = join(dataDir, 'marketpdv.db');
 const db = openDb(dbPath, { beforeMigrate: backupBeforeMigrate(backupDirOf(dataDir)) });
 // MARKETPDV_STATIC (app instalado): também serve a tela de dist/.
 let currentDb = db;
-const server = createLocalServer({ db, dbPath, dataDir, staticDir: process.env.MARKETPDV_STATIC || undefined, onDbReplaced: (d) => (currentDb = d) });
+let printing=false;
+let lanServer: ReturnType<typeof createLanServer> | null = null;
+const server = createLocalServer({ db, dbPath, dataDir, staticDir: process.env.MARKETPDV_STATIC || undefined, onDbReplaced: (d) => (currentDb = d),canRestore:()=>!printing&&!lanServer });
 const port = await listen(server, Number(process.env.MARKETPDV_PORT || 4317));
 console.log(`MarketPDV servidor local em http://127.0.0.1:${port} (dados: ${dataDir})`);
 
 // Rede local (P3): só sobe se o administrador ligou e gerou o certificado. Mudanças valem no próximo início.
 const lan = lanConfig(db);
-let lanServer: ReturnType<typeof createLanServer> | null = null;
 if (lan.enabled && lan.cert && lan.key) {
   lanServer = createLanServer({ db: () => currentDb, tls: { cert: lan.cert, key: lan.key }, staticDir: process.env.MARKETPDV_STATIC || resolve('dist') });
   const lanPort = await listenLan(lanServer.server, lan.port);
   console.log(`Rede local ligada em https://<ip-da-loja>:${lanPort}`);
 }
 
-let workerDb=currentDb;let worker=makePrintWorker(workerDb);let printing=false;
+let workerDb=currentDb;let worker=makePrintWorker(workerDb);
 const printerTimer=setInterval(async()=>{if(printing)return;printing=true;try{if(workerDb!==currentDb){workerDb=currentDb;worker=makePrintWorker(workerDb);}await worker();}catch(e){console.error('Fila de impressão:',(e as Error).message);}finally{printing=false;}},1000);
-const stop = () => (clearInterval(printerTimer),lanServer?.close(), server.close(() => process.exit(0)));
+let stopping=false;
+const stop = () => {if(stopping)return;stopping=true;clearInterval(printerTimer);lanServer?.close();server.close(()=>{const until=Date.now()+5000;const drain=()=>{if(printing&&Date.now()<until){setTimeout(drain,50);return;}if(currentDb.isOpen)currentDb.close();process.exit(0);};drain();});};
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
