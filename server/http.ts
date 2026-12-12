@@ -328,6 +328,7 @@ export function createLocalServer(opts: LocalServerOptions): Server {
         if(opts.canRestore&&!opts.canRestore())throw new AppError(409,'Desligue a rede local e aguarde a fila de impressão antes de restaurar.');
         if(db.prepare('SELECT 1 FROM cash_shifts WHERE closed_at IS NULL LIMIT 1').get())throw new AppError(409,'Feche todos os caixas antes de restaurar.');
         if(db.prepare("SELECT 1 FROM checkout_pix WHERE sale_id IS NULL AND status NOT IN ('cancelado') LIMIT 1").get()||db.prepare("SELECT 1 FROM checkout_point WHERE sale_id IS NULL AND status NOT IN ('failed','canceled','expired','refunded') LIMIT 1").get())throw new AppError(409,'Resolva pagamentos pendentes antes de restaurar.');
+        if(db.prepare("SELECT 1 FROM print_jobs WHERE status IN ('pendente','enviando','incerto') LIMIT 1").get())throw new AppError(409,'Resolva impressões pendentes antes de restaurar.');
         const who = ctx.user!;
         let out: ReturnType<typeof restoreBackup>;
         try {

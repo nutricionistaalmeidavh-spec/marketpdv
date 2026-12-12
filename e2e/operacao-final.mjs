@@ -49,6 +49,7 @@ try{
  assert.equal((await get('/api/stock?sku=arroz')).qty,9000);
  assert.equal((await get('/api/sales/by-number?number=1')).sale.returns[0].amount,1000);
  await page.goto(base+'/#/gestao/produtos');await page.getByRole('heading',{name:'Etiquetas de preço / prateleira'}).waitFor();
+ await page.getByRole('button',{name:'Novo produto',exact:true}).click();await page.getByRole('dialog',{name:'Novo produto'}).waitFor();await page.getByLabel('Nome',{exact:true}).fill('Produto de teste');await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Novo produto'}).waitFor({state:'hidden'});
  await page.locator('section').filter({has:page.getByRole('heading',{name:'Etiquetas de preço / prateleira'})}).last().getByRole('combobox').selectOption('arroz');
  await page.getByRole('img',{name:'Código de barras 4006381333931'}).waitFor();
  mkdirSync('artifacts',{recursive:true});await page.screenshot({path:'artifacts/etiquetas.png'});

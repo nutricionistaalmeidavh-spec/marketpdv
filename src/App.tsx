@@ -618,13 +618,13 @@ export default function App() {
                         </div>
                       </div>
                       <div className="stepper">
-                        <button aria-label={`Diminuir ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, Math.round((l.qty - (p.unit==='kg'?0.1:1))*1000)/1000))}><Minus size={12} /></button>
+                        <button aria-label={`Diminuir ${p.name}`} onClick={() => {setHistory([]);updateSale(s=>setQty(s,l.productId,Math.round((l.qty-(p.unit==='kg'?0.1:1))*1000)/1000));}}><Minus size={12} /></button>
                         <span aria-live="polite">{l.qty}</span>
-                        <button aria-label={`Aumentar ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, Math.round((l.qty + (p.unit==='kg'?0.1:1))*1000)/1000))}><Plus size={12} /></button>
+                        <button aria-label={`Aumentar ${p.name}`} onClick={() => {setHistory([]);updateSale(s=>setQty(s,l.productId,Math.round((l.qty+(p.unit==='kg'?0.1:1))*1000)/1000));}}><Plus size={12} /></button>
                       </div>
                       <span className="num">{formatBRL(p.price)}</span>
                       <strong className="num">{formatBRL(lineSubtotal(l, p))}</strong>
-                      <button className="icon-btn danger" aria-label={`Remover ${p.name}`} onClick={() => updateSale((s) => removeItem(s, l.productId))}>
+                      <button className="icon-btn danger" aria-label={`Remover ${p.name}`} onClick={() => {setHistory([]);updateSale(s=>removeItem(s,l.productId));}}>
                         <Trash2 size={15} />
                       </button>
                     </li>
