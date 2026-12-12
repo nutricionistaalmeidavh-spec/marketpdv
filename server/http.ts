@@ -24,6 +24,8 @@ import {
 import { executeCommand, listCommands } from './commands.ts';
 import './commands/index.ts';
 import './routes/index.ts';
+import {createRealtime} from './modules/rede/realtime.ts';
+import {onChange} from './modules/rede/events.ts';
 import { serveStatic } from './static.ts';
 import { findRoute, type Route, type RouteContext } from './routes.ts';
 
@@ -341,6 +343,9 @@ export function createLocalServer(opts: LocalServerOptions): Server {
     });
   }
 
+  const realtime=createRealtime(server,{lan:()=>false,secure:false,verifyDevice:()=>null,authorizeLocal:req=>!!sessionUser(db,cookieToken(req),now())});
+  const off=onChange(topics=>realtime.changed(...topics));
+  server.once('close',()=>{off();realtime.close();});
   return server;
 }
 

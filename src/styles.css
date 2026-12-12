@@ -325,3 +325,5 @@ kbd {
 .close-summary dd { margin: 0; font-weight: 600; }
 .close-summary .diff.bad dd { color: var(--red-600); }
 .segmented.wide button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+
+.pending-review{position:fixed;left:20px;right:20px;top:65px;z-index:30;background:#fff4d6;border:1px solid #e0b64c;padding:10px;border-radius:8px;display:flex;gap:10px;align-items:center;color:#533b00}

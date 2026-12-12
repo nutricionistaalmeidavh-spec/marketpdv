@@ -54,6 +54,7 @@ test('compra recebida gera estoque, lote e contas a pagar; fiado respeita limite
   assert.equal(p.status, 'parcial');
   assert.equal(balance(loadStock(db, ['arroz']), 'arroz'), 5000);
   assert.equal((db.prepare('SELECT SUM(amount) s FROM payables').get() as any).s, 10000);
+  assert.equal(db.prepare("SELECT SUM(amount) s FROM fin_accounts WHERE category='mercadoria'").get()?.s,10000);
 
   // caixa cadastra cliente sem limite; liberar limite exige aprovação de quem tem "finance"
   run(caixa, 'customer.save', { id: 'c1', name: 'Maria', cpf: '', phone: '', addresses: [], creditLimit: 0, active: true });
@@ -64,6 +65,7 @@ test('compra recebida gera estoque, lote e contas a pagar; fiado respeita limite
   assert.throws(() => applySaleEffects({ db, user: caixa, now: Date.now() }, { saleId: 'v10', payments: [{ method: 'fiado', amount: 2001 }], items: [], fiado: { customerId: 'c1', due: '2027-01-05' } }), /Limite/);
   const s = run(caixa, 'receivable.settle', { customerId: 'c1', amount: 1000, method: 'pix' });
   assert.deepEqual(s.applied, [{ id: 'fiado:v9', amount: 1000 }]);
+  assert.equal(db.prepare("SELECT SUM(fs.amount) n FROM fin_settlements fs JOIN fin_accounts f ON f.id=fs.account_id WHERE f.request_id='fiado:v9'").get()?.n,1000);
 });
 
 test('rotas de leitura: turno, estoque com alertas e importação CSV com prévia', async () => {

@@ -2,6 +2,7 @@
 // SaleRecord (src/features/relatorios/tipos.ts). Venda cancelada = linha em sale_cancellations.
 // Categoria e custo vêm do cadastro de produtos quando ele existir (P1, tabela `products` com
 // colunas category/cost); até lá, categoria do catálogo de demonstração e custo desconhecido.
+import {proportion} from '../../../src/features/shared/rules.ts';
 import type { Db } from '../../db.ts';
 import { CATALOG_BY_ID, CATEGORIES } from '../../../src/data/catalog.ts';
 import type { PayMethod, SaleRecord } from '../../../src/features/relatorios/tipos.ts';
@@ -30,6 +31,7 @@ export function loadSales(db: Db, fromMs: number, toMs: number): SaleRecord[] {
   const ids = sales.map((s) => s.id as string);
   const items = new Map<string, Row[]>();
   const pays = new Map<string, Row[]>();
+  const refunds=new Map<string,Row[]>();
   // Em lotes para não estourar o limite de parâmetros do SQLite.
   for (let i = 0; i < ids.length; i += 500) {
     const chunk = ids.slice(i, i + 500);
@@ -38,6 +40,7 @@ export function loadSales(db: Db, fromMs: number, toMs: number): SaleRecord[] {
       items.set(r.sale_id as string, [...(items.get(r.sale_id as string) ?? []), r]);
     for (const r of db.prepare(`SELECT * FROM sale_payments WHERE sale_id IN (${marks}) ORDER BY sale_id, line`).all(...chunk) as Row[])
       pays.set(r.sale_id as string, [...(pays.get(r.sale_id as string) ?? []), r]);
+    for(const r of db.prepare(`SELECT * FROM sale_returns WHERE sale_id IN (${marks})`).all(...chunk) as Row[])refunds.set(r.sale_id as string,[...(refunds.get(r.sale_id as string)??[]),r]);
   }
 
   const products = new Map<string, { category: string | null; cost: number | null; unit: string | null }>();
@@ -49,6 +52,10 @@ export function loadSales(db: Db, fromMs: number, toMs: number): SaleRecord[] {
   }
 
   return sales.map((s) => {
+    const rs=refunds.get(s.id as string)??[];
+    const returnedLines=rs.flatMap(r=>JSON.parse(String(r.lines)) as {itemId:string,qty:number,amount:number,restock:boolean}[]);
+    const refundedPayments:Partial<Record<PayMethod,number>>={};
+    for(const r of rs)for(const p of JSON.parse(String(r.payments)) as {method:PayMethod,amount:number}[])refundedPayments[p.method]=(refundedPayments[p.method]??0)+p.amount;
     const change = s.change as number;
     let left = change;
     // Troco sai do dinheiro: o relatório mostra o que ficou com a loja em cada forma.
@@ -72,21 +79,25 @@ export function loadSales(db: Db, fromMs: number, toMs: number): SaleRecord[] {
       status: s.cancelled ? 'cancelada' : 'concluida',
       discount: s.discount as number,
       total: s.total as number,
+      returned:rs.reduce((n,r)=>n+Number(r.amount),0),refundedPayments,
       payments,
       lines: (items.get(s.id as string) ?? []).map((i) => {
         const p = products.get(i.product_id as string);
         const demo = CATALOG_BY_ID.get(i.product_id as string);
         const qtyMilli = i.qty as number;
-        const unit = (p?.unit === 'kg' || p?.unit === 'l' ? p.unit : demo?.detail === 'kg' ? 'kg' : 'un') as 'un' | 'kg' | 'l';
+        const rs=returnedLines.filter(r=>r.itemId===String(i.line));
+        const restocked=rs.filter(r=>r.restock).reduce((n,r)=>n+r.qty,0);
+        const unit = ((i.unit_snapshot ?? p?.unit) === 'kg' || (i.unit_snapshot ?? p?.unit) === 'l' ? (i.unit_snapshot ?? p?.unit) : demo?.detail === 'kg' ? 'kg' : 'un') as 'un' | 'kg' | 'l';
         return {
           productId: i.product_id as string,
           code: (i.ean as string) || (i.product_id as string),
           name: i.name as string,
-          category: p?.category ?? CATEGORY_LABEL.get(demo?.category ?? '') ?? 'Sem categoria',
+          category: (i.category_snapshot as string|null) ?? p?.category ?? CATEGORY_LABEL.get(demo?.category ?? '') ?? 'Sem categoria',
           qtyMilli,
           unit,
           gross: i.total as number,
-          cost: p?.cost == null ? null : Math.round(((p.cost as number) * qtyMilli) / 1000),
+          cost: typeof i.cost_snapshot==='number'?i.cost_snapshot:null,
+          returnedQtyMilli:rs.reduce((n,r)=>n+r.qty,0),returnedNet:rs.reduce((n,r)=>n+r.amount,0),restockedCost:typeof i.cost_snapshot==='number'?proportion(i.cost_snapshot,restocked,qtyMilli):0,
         };
       }),
     } satisfies SaleRecord;

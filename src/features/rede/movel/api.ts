@@ -76,7 +76,9 @@ export const queue = {
       try {
         await api.command(p.action, p.data, p.commandId);
       } catch (e) {
-        if ((e as ApiError).status === 0) break; // ainda offline
+        // Nunca descartar contagem rejeitada. Mantém a fila para conferência/reenvio.
+        if ((e as ApiError).status === 0) break;
+        throw e;
       }
       localStorage.setItem(QUEUE_KEY, JSON.stringify(queue.all().filter((x) => x.commandId !== p.commandId)));
       sent++;

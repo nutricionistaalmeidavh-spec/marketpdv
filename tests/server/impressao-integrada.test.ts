@@ -1,0 +1,10 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {freshDb,makeUser,openCash,cmd} from './helpers.ts';
+import {executeCommand} from '../../server/commands.ts';
+test('venda gera fila persistida uma só vez, gaveta só no dinheiro',()=>{const db=freshDb();try{const u=makeUser(db,'admin','admin');openCash(db,u,1000);const run=(action:string,data:unknown)=>executeCommand(db,u,cmd(action,data));
+run('product.save',{id:'p1',code:'1',eans:[],name:'Arroz',detail:'',category:'mercearia',price:1000,cost:500,unit:'un',minStock:0,active:true});
+run('printer.save',{name:'Teste',transport:'tcp',host:'127.0.0.1',port:9100,paper:'80mm',drawer:true,active:true});
+const c=cmd('sale.finalize',{items:[{productId:'p1',name:'Arroz',unitPrice:1000,qty:1000}],payments:[{method:'dinheiro',amount:1000}]});executeCommand(db,u,c);executeCommand(db,u,c);
+const jobs=db.prepare('SELECT data FROM print_jobs').all();assert.equal(jobs.length,1);const j=JSON.parse(String(jobs[0].data));assert.equal(j.status,'pendente');assert.ok(j.drawer);assert.ok(j.bytes.length>0);
+}finally{db.close();}});

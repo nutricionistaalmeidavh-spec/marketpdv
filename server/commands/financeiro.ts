@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { registerCommand, type CommandContext } from '../commands.ts';
 import { ruleError } from '../errors.ts';
 import { applyFinance } from '../modules/financeiro/repo.ts';
+import { originAccount } from '../modules/financeiro/operacao.ts';
 import { RuleError } from '../../src/features/financeiro/erros.ts';
 import {
   addInterest, cancelAccount, createAccount, editInstallment, generateRecurrences, saveRule, setRuleActive, settle,
@@ -42,6 +43,7 @@ finance(
   'finance.accountCreate',
   (v) => {
     const d = obj(v);
+    if(originAccount(d.requestId))throw ruleError('Identificador reservado às operações de venda e compra');
     // Parcelado sem requestId do cliente: o commandId já garante idempotência do comando inteiro.
     return { ...d, requestId: typeof d.requestId === 'string' ? d.requestId : undefined } as CreateInput;
   },
@@ -57,9 +59,9 @@ finance('finance.settle', (v) => obj(v) as SettleInput, (s, d, c) => {
   return { id: a.id };
 });
 
-finance('finance.cancel', (v) => obj(v) as { id: string; reason: string }, (s, d) => ({ id: cancelAccount(s, d).id }));
+finance('finance.cancel', (v) => obj(v) as { id: string; reason: string }, (s,d)=>{if(originAccount(s.accounts.find(a=>a.id===d.id)?.requestId))throw ruleError('Cancele pela operação de origem');return {id:cancelAccount(s,d).id};});
 
-finance('finance.editInstallment', (v) => obj(v) as { id: string; amount: number; due: string }, (s, d) => ({ id: editInstallment(s, d).id }));
+finance('finance.editInstallment', (v) => obj(v) as { id: string; amount: number; due: string }, (s,d)=>{if(originAccount(s.accounts.find(a=>a.id===d.id)?.requestId))throw ruleError('Edite pela operação de origem');return {id:editInstallment(s,d).id};});
 
 finance(
   'finance.interest',

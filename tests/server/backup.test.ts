@@ -25,6 +25,7 @@ test('backup com checksum, prévia e restauração com cópia da base anterior',
     let db = openDb(t.dbPath);
     const ana = makeUser(db, 'ana', 'admin');
     openCash(db, ana);
+    executeCommand(db,ana,cmd('product.save',{id:'p1',code:'p1',eans:[],name:'Arroz',detail:'',category:'mercearia',price:1000,cost:0,unit:'un',minStock:0,active:true}));
     executeCommand(db, ana, cmd('sale.finalize', sale));
     const m = createBackup(db, t.backups, 'manual', Date.UTC(2026, 11, 11, 12));
     assert.equal(m.kind, 'manual');

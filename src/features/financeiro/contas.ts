@@ -6,7 +6,7 @@ import { check, isCents, isText } from './erros.ts';
 
 export type AccountKind = 'pagar' | 'receber';
 export type PayableCategory = 'operacional' | 'mercadoria' | 'investimento' | 'impostos' | 'outros';
-export type ReceivableCategory = 'fiado' | 'cartao' | 'outras_receitas' | 'outros';
+export type ReceivableCategory = 'fiado' | 'cartao' | 'credito_fornecedor' | 'outras_receitas' | 'outros';
 export type AccountCategory = PayableCategory | ReceivableCategory;
 export type SettleMethod = 'dinheiro' | 'pix' | 'cartao' | 'boleto' | 'transferencia' | 'outro';
 
@@ -21,6 +21,7 @@ export const CATEGORIES: Record<AccountKind, { id: AccountCategory; label: strin
   receber: [
     { id: 'fiado', label: 'Fiado de cliente' },
     { id: 'cartao', label: 'Recebível de cartão' },
+    {id:'credito_fornecedor',label:'Crédito de devolução ao fornecedor'},
     { id: 'outras_receitas', label: 'Outras receitas' },
     { id: 'outros', label: 'Outros' },
   ],

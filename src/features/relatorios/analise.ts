@@ -120,31 +120,35 @@ export function salesReport(all: SaleRecord[], period: Period): SalesReport {
         productId: line.productId, code: line.code, name: line.name, category: line.category, unit: line.unit,
         qtyMilli: 0, revenue: 0, cost: 0, missingCost: 0,
       };
-      p.qtyMilli += line.qtyMilli;
-      p.revenue += net;
+      const netAfter=net-(line.returnedNet??0);
+      const costAfter=line.cost==null?null:Math.max(0,line.cost-(line.restockedCost??0));
+      p.qtyMilli += line.qtyMilli-(line.returnedQtyMilli??0);
+      p.revenue += netAfter;
       if (line.cost == null) {
         p.missingCost++;
         missingCost++;
       } else {
-        p.cost += line.cost;
-        saleCost += line.cost;
+        p.cost += costAfter!;
+        saleCost += costAfter!;
       }
       products.set(line.productId, p);
-      bump(categories, line.category, line.category, net, line.cost ?? 0, touched.has(line.category) ? 0 : 1);
+      bump(categories, line.category, line.category, netAfter, costAfter ?? 0, touched.has(line.category) ? 0 : 1);
       touched.add(line.category);
     }
     cost += saleCost;
-    bump(operators, s.operator, s.operator, s.total, saleCost);
+    bump(operators, s.operator, s.operator, s.total-(s.returned??0), saleCost);
+    const refunded={...s.refundedPayments};
     for (const pay of s.payments) {
-      bump(payments, pay.method, PAY_LABEL[pay.method as PayMethod] ?? pay.method, pay.amount, 0);
+      const off=Math.min(pay.amount,refunded[pay.method]??0);refunded[pay.method]=(refunded[pay.method]??0)-off;
+      bump(payments, pay.method, PAY_LABEL[pay.method as PayMethod] ?? pay.method, pay.amount-off, 0);
       fees += pay.fee ?? 0;
     }
     const d = days.get(day) ?? { date: day, revenue: 0, count: 0, cost: 0 };
-    d.revenue += s.total;
+    d.revenue += s.total-(s.returned??0);
     d.count++;
     d.cost += saleCost;
     days.set(day, d);
-    heat[new Date(day + 'T12:00:00Z').getUTCDay()][hourInStore(s.at)] += s.total;
+    heat[new Date(day + 'T12:00:00Z').getUTCDay()][hourInStore(s.at)] += s.total-(s.returned??0);
   }
 
   const revenue = gross - discount - returned;
@@ -181,7 +185,7 @@ export function salesReport(all: SaleRecord[], period: Period): SalesReport {
     cost,
     missingCost,
     margin: revenue - cost,
-    ticket: sales.length ? Math.round((gross - discount) / sales.length) : 0,
+    ticket: sales.length ? Math.round(revenue / sales.length) : 0,
     fees,
     products: productRows,
     categories: finish(categories),

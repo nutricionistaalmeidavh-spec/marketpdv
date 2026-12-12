@@ -1,4 +1,5 @@
 // Entrada do servidor local: `npm run server` (dados em ./data ou em MARKETPDV_DATA).
+import {makePrintWorker} from './modules/peripherals/runtime.ts';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { openDb } from './db.ts';
@@ -22,11 +23,13 @@ console.log(`MarketPDV servidor local em http://127.0.0.1:${port} (dados: ${data
 const lan = lanConfig(db);
 let lanServer: ReturnType<typeof createLanServer> | null = null;
 if (lan.enabled && lan.cert && lan.key) {
-  lanServer = createLanServer({ db: () => currentDb, tls: { cert: lan.cert, key: lan.key }, staticDir: resolve('dist') });
+  lanServer = createLanServer({ db: () => currentDb, tls: { cert: lan.cert, key: lan.key }, staticDir: process.env.MARKETPDV_STATIC || resolve('dist') });
   const lanPort = await listenLan(lanServer.server, lan.port);
   console.log(`Rede local ligada em https://<ip-da-loja>:${lanPort}`);
 }
 
-const stop = () => (lanServer?.close(), server.close(() => process.exit(0)));
+let workerDb=currentDb;let worker=makePrintWorker(workerDb);let printing=false;
+const printerTimer=setInterval(async()=>{if(printing)return;printing=true;try{if(workerDb!==currentDb){workerDb=currentDb;worker=makePrintWorker(workerDb);}await worker();}catch(e){console.error('Fila de impressão:',(e as Error).message);}finally{printing=false;}},1000);
+const stop = () => (clearInterval(printerTimer),lanServer?.close(), server.close(() => process.exit(0)));
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

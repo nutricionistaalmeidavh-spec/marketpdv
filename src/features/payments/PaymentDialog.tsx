@@ -5,6 +5,8 @@ import { formatBRL, parseBRL } from '../../domain/money.ts';
 import { addDays, localDate } from '../shared/rules.ts';
 import { METHOD_LABEL, type PayMethod } from '../cash/shift.ts';
 import { checkout, remaining, type CheckoutResult, type PaymentRow } from './checkout.ts';
+import {PointPayment} from './PointPayment.tsx';
+import {PixCobranca} from '../diferenciais/PixCobranca.tsx';
 import { PixQr } from './PixQr.tsx';
 import type { PaymentSettings } from './settings.ts';
 
@@ -12,19 +14,20 @@ const ICON: Record<PayMethod, typeof Banknote> = { dinheiro: Banknote, credito: 
 const ORDER: PayMethod[] = ['dinheiro', 'debito', 'credito', 'pix', 'fiado'];
 
 export interface PaymentDialogProps {
+  checkoutId?:string;
   total: number;
   initialMethod: PayMethod;
   customer: string;
   settings: PaymentSettings;
   onClose: () => void;
-  onConfirm: (r: CheckoutResult) => void;
+  onConfirm: (r: CheckoutResult) => void | Promise<boolean>;
 }
 
 /**
  * Pagamento misto: o operador lança uma ou mais formas (dinheiro, débito, crédito à vista ou
  * parcelado, Pix com QR, fiado) até zerar o restante. Troco só sobre a parte em dinheiro.
  */
-export function PaymentDialog({ total, initialMethod, customer, settings, onClose, onConfirm }: PaymentDialogProps) {
+export function PaymentDialog({ checkoutId,total, initialMethod, customer, settings, onClose, onConfirm }: PaymentDialogProps) {
   const [rows, setRows] = useState<PaymentRow[]>([]);
   const [method, setMethod] = useState<PayMethod>(initialMethod);
   const [amountText, setAmountText] = useState('');
@@ -32,6 +35,10 @@ export function PaymentDialog({ total, initialMethod, customer, settings, onClos
   const [installments, setInstallments] = useState(1);
   const [due, setDue] = useState(() => addDays(localDate(Date.now()), settings.fiadoDays));
   const [busy, setBusy] = useState(false);
+  const [pixConfirmed,setPixConfirmed]=useState(0);
+  const [charge,setCharge]=useState<number|null>(null);
+  const [cardConfirmed,setCardConfirmed]=useState(false);
+  const [pointPaid,setPointPaid]=useState<{amountCents:number,method:string,installments:number}|null>(null);
 
   const left = remaining(total, rows);
   const typed = amountText.trim() ? parseBRL(amountText) : left;
@@ -88,20 +95,23 @@ export function PaymentDialog({ total, initialMethod, customer, settings, onClos
   const showFiado = quick ? method === 'fiado' : rows.some((r) => r.method === 'fiado');
   const pixAmount = quick ? (method === 'pix' ? total : 0) : rows.filter((r) => r.method === 'pix').reduce((n, r) => n + r.amount, 0);
 
-  function confirm() {
-    if (!ok || busy) return;
+  const cards=ok?.payments.filter(p=>p.method==='credito'||p.method==='debito')??[];
+  const card=cards.length===1?cards[0]:null;
+  const cardOk=!cards.length||(settings.point?!!card&&pointPaid?.amountCents===card.amount&&pointPaid.method===card.method&&pointPaid.installments===(card.method==='credito'?installments:1):cardConfirmed);
+  async function confirm() {
+    if (!ok || busy || (pixAmount>0 && pixConfirmed!==pixAmount && settings.pix) || !cardOk) return;
     setBusy(true);
-    onConfirm(ok);
+    try{await onConfirm(ok);}finally{setBusy(false);}
   }
 
   return (
     <Modal
       title="Receber pagamento"
       width={560}
-      onClose={onClose}
+      onClose={()=>{if(!busy)onClose()}}
       footer={<>
         <button className="btn" onClick={onClose}>Voltar</button>
-        <button className="btn primary" disabled={!ok || busy} onClick={confirm} data-testid="confirmar-pagamento">
+        <button className="btn primary" disabled={!ok || busy || (pixAmount>0 && !!settings.pix && pixConfirmed!==pixAmount) || !cardOk} onClick={confirm} data-testid="confirmar-pagamento">
           <Check size={16} />Confirmar e finalizar
         </button>
       </>}
@@ -171,9 +181,16 @@ export function PaymentDialog({ total, initialMethod, customer, settings, onClos
         </div>
       )}
 
-      {pixAmount > 0 && settings.pix && <PixQr config={settings.pix} amount={pixAmount} />}
+      {pixAmount>0&&settings.pix&&settings.pixDynamic&&checkoutId&&<>
+        {charge===null?<button className="btn" onClick={()=>setCharge(pixAmount)}>Gerar cobrança Pix</button>:<PixCobranca key={checkoutId} saleId={checkoutId} amountCents={charge} onPaid={()=>setPixConfirmed(charge)} onManualConfirm={()=>{}}/>}
+        {charge!==null&&charge!==pixAmount&&<p role="alert">O valor do Pix mudou. Restabeleça o valor da cobrança original.</p>}
+      </>}
+      {pixAmount>0&&settings.pix&&!settings.pixDynamic&&<><PixQr config={settings.pix} amount={pixAmount}/><label><input type="checkbox" checked={pixConfirmed===pixAmount} onChange={e=>setPixConfirmed(e.target.checked?pixAmount:0)}/> Conferi o Pix no banco</label></>}
       {pixAmount > 0 && !settings.pix && <p className="field-error">Cadastre a chave Pix da loja em Configurações.</p>}
 
+      {cards.length>0&&!settings.point&&<label><input type="checkbox" checked={cardConfirmed} onChange={e=>setCardConfirmed(e.target.checked)}/> Conferi a aprovação na maquininha</label>}
+      {settings.point&&card&&checkoutId&&<PointPayment id={checkoutId} amount={card.amount} method={card.method as 'credito'|'debito'} installments={card.method==='credito'?installments:1} onApproved={setPointPaid}/>}
+      {settings.point&&cards.length>1&&<p role="alert">Point aceita uma modalidade de cartão por venda; combine com dinheiro/Pix/fiado.</p>}
       {showFiado && (
         <div>
           <label className="label" htmlFor="vencimento">Vencimento do fiado ({customer})</label>

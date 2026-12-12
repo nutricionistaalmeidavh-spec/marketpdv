@@ -9,6 +9,8 @@ const KEY = 'marketpdv:pagamentos:v1';
 
 export interface PaymentSettings {
   pix: PixConfig | null;
+  pixDynamic?: boolean;
+  point?:boolean;
   fees: FeeConfig;
   applyFees: boolean;
   fiadoDays: number;

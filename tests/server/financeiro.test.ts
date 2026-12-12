@@ -13,12 +13,13 @@ const OFX = readFileSync(new URL('../fixtures/extrato.ofx', import.meta.url), 'u
 const venda = (payments: unknown[] = [{ method: 'dinheiro', amount: 6000 }]) => ({
   customer: 'Consumidor final',
   items: [
-    { productId: 'p03', ean: '7898505180014', name: 'Arroz Branco Tipo 1 5 kg', unitPrice: 2790, qty: 1000 },
+    { productId: 'p03', name: 'Arroz Branco Tipo 1 5 kg', unitPrice: 2790, qty: 1000 },
     { productId: 'p01', name: 'Refrigerante Cola 2 L', unitPrice: 899, qty: 2000 },
   ],
   payments,
 });
 
+function seed(db:ReturnType<typeof freshDb>) {const admin=makeUser(db,'seed','admin');for(const i of venda().items)executeCommand(db,admin,cmd('product.save',{id:i.productId,code:i.productId,eans:[],name:i.name,detail:'',category:'Mercearia',price:i.unitPrice,cost:100,unit:'un',minStock:0,active:true}));}
 test('comandos do financeiro gravam no SQLite e respeitam regras e idempotência', () => {
   const db = freshDb();
   const gil = makeUser(db, 'gil', 'manager');
@@ -69,15 +70,17 @@ test('vendas do caixa viram registros de relatório (troco fora do dinheiro, can
   const db = freshDb();
   const ana = makeUser(db, 'ana', 'cashier');
   const gil = makeUser(db, 'gil', 'manager');
+  seed(db);
   openCash(db, ana);
+  openCash(db,gil,6000);
   executeCommand(db, ana, cmd('sale.finalize', venda()));
   const r2 = executeCommand(db, ana, cmd('sale.finalize', venda([{ method: 'pix', amount: 2000 }, { method: 'dinheiro', amount: 3000 }]))).result as { id: string };
-  executeCommand(db, gil, cmd('sale.cancel', { saleId: r2.id, reason: 'teste' }));
+  executeCommand(db, gil, cmd('sale.cancel', { saleId: r2.id, reason: 'teste',externalConfirmed:true }));
   const sales = loadSales(db, 0, Date.now() + 1000);
   assert.equal(sales.length, 2);
   assert.deepEqual(sales[0].payments, [{ method: 'dinheiro', amount: 4588 }]);
   assert.equal(sales[0].lines[0].category, 'Mercearia');
-  assert.equal(sales[0].lines[0].cost, null);
+  assert.equal(sales[0].lines[0].cost, 100);
   assert.equal(sales[1].status, 'cancelada');
   assert.deepEqual(sales[1].payments, [{ method: 'pix', amount: 2000 }, { method: 'dinheiro', amount: 2588 }]);
 });
@@ -88,6 +91,7 @@ test('rotas: leitura com permissão, exportação XLSX/PDF e licença em modo li
     makeUser(srv.db, 'gil', 'manager');
     makeUser(srv.db, 'ana', 'cashier');
     const bia = makeUser(srv.db, 'bia', 'cashier');
+    seed(srv.db);
     openCash(srv.db, bia);
     executeCommand(srv.db, bia, cmd('sale.finalize', venda()));
     const anon = srv.client();

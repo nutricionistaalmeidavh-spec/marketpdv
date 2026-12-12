@@ -5,24 +5,30 @@ import {
   Settings, ShoppingCart, Square, Tag, Trash2, User, UserPlus, Users, Wallet, X, ShoppingBasket,
   RotateCcw,
 } from 'lucide-react';
-import { CATALOG_BY_ID, CATEGORIES, PRODUCTS } from './data/catalog.ts';
+import { CATALOG_BY_ID as DEMO_CATALOG, CATEGORIES as DEMO_CATEGORIES, PRODUCTS as DEMO_PRODUCTS } from './data/catalog.ts';
 import {
   addItem, change, computeTotals, lineSubtotal, newSale, NO_DISCOUNT, removeItem, setDiscount, setQty,
 } from './domain/cart.ts';
 import { formatBRL, parseBRL, type Cents } from './domain/money.ts';
 import { filterProducts, findByEan, type SortKey } from './domain/search.ts';
-import type { CategoryId, PaymentMethod, Sale } from './domain/types.ts';
+import type { CategoryId, PaymentMethod, Sale, Product } from './domain/types.ts';
 import { CategoryIcon, ProductArt } from './components/ProductArt.tsx';
 import { Modal } from './components/Modal.tsx';
 import { useSession } from './auth/AuthGate.tsx';
-import { ApiError, command, newCommandId } from './api/client.ts';
+import {connectRealtime} from './features/rede/realtime-client.ts';
+import { api, ApiError, command, newCommandId,isLanCash,lanToken } from './api/client.ts';
+import {WeightDialog} from './features/peripherals/WeightDialog.tsx';
 import { PaymentDialog } from './features/payments/PaymentDialog.tsx';
-import { loadPaymentSettings } from './features/payments/settings.ts';
+import { loadPaymentSettings, type PaymentSettings } from './features/payments/settings.ts';
 import type { CheckoutResult } from './features/payments/checkout.ts';
 import { METHOD_LABEL } from './features/cash/shift.ts';
 import { CashMoveDialog, CloseShiftDialog, OpenShiftDialog, useShift } from './features/cash/CashDialogs.tsx';
 
-const STORAGE_KEY = 'marketpdv:caixa:v1';
+import type { CatalogProduct } from './features/catalog/products.ts';
+import { resolveScan } from './features/catalog/products.ts';
+import type { Customer } from './features/customers/customers.ts';
+import { activePromotions, promotionDiscounts, type PromoRule } from './features/promotions/promotions.ts';
+const STORAGE_KEY = 'marketpdv:caixa:v2';
 const OPERATOR_LOCAL = 'João Silva';
 const REGISTER = 'Caixa 01';
 const CUSTOMERS_DEFAULT = ['Consumidor final', 'Maria Oliveira', 'Carlos Pereira'];
@@ -30,6 +36,7 @@ const CUSTOMERS_DEFAULT = ['Consumidor final', 'Maria Oliveira', 'Carlos Pereira
 
 interface Receipt {
   sale: Sale;
+  products?: Product[];
   method: PaymentMethod;
   /** Pagamento misto (P1). Cupons antigos só têm `method`/`received`. */
   payments?: { method: PaymentMethod; amount: number }[];
@@ -59,10 +66,10 @@ function demoState(): Persisted {
   return { sale, suspended: [], nextNumber: 155, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
 }
 
-function loadState(): Persisted {
+function loadState(key: string): Persisted {
   if (new URLSearchParams(location.search).has('demo')) return demoState();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (raw) return JSON.parse(raw) as Persisted;
   } catch { /* estado corrompido: começa do zero */ }
   return { sale: newSale(1), suspended: [], nextNumber: 2, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
@@ -81,10 +88,37 @@ declare global {
 export default function App() {
   const session = useSession();
   const OPERATOR = session.user?.name ?? OPERATOR_LOCAL;
-  const [state, setState] = useState<Persisted>(loadState);
+  const storageKey = STORAGE_KEY + ':' + (session.user?.id ?? 'demo');
+  const [state, setState] = useState<Persisted>(()=>loadState(storageKey));
+  const [realCatalog,setRealCatalog]=useState<CatalogProduct[]>([]);
+  const [realCustomers,setRealCustomers]=useState<Customer[]>([]);
+  const [promotions,setPromotions]=useState<PromoRule[]>([]);
+  const [ready,setReady]=useState(!session.online);
+  const [settings,setSettings]=useState<PaymentSettings>(()=>session.online?{...loadPaymentSettings(),pix:null,applyFees:false}:loadPaymentSettings());
+  const reload = useCallback(async()=>{
+    if(!session.online)return;
+    try {
+      const [p,c,promo,config]=await Promise.all([
+        api.get<{products:CatalogProduct[]}>('/api/products'),
+        api.get<{customers:Customer[]}>('/api/customers').catch(()=>({customers:[]})),
+        api.get<{promotions:PromoRule[]}>('/api/promotions'),
+        api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean}>('/api/checkout-settings')
+      ]);
+      setRealCatalog(p.products);setRealCustomers(c.customers.filter(x=>x.active));setPromotions(promo.promotions);setSettings(s=>({...s,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point}));setReady(true);
+    } catch(e) {setReady(false);setToast((e as Error).message);}
+  },[session.online]);
+  useEffect(()=>{if(!session.online)return;void reload();const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:()=>void reload()});const t=setInterval(()=>void reload(),30000);return()=>{rt.stop();clearInterval(t);}},[reload,session.online]);
+  const PRODUCTS = useMemo<Product[]>(()=>session.online?realCatalog.filter(p=>p.active).map((p,i)=>({id:p.id,ean:p.eans[0]??'',eans:p.eans,code:p.code,name:p.name,detail:p.detail,category:p.category,price:p.price,unit:p.unit,salesRank:i})):DEMO_PRODUCTS,[session.online,realCatalog]);
+  const CATALOG_BY_ID = useMemo(()=>new Map(PRODUCTS.map(p=>[p.id,p])),[PRODUCTS]);
+  const CATEGORIES = useMemo(()=>session.online?[...new Set(PRODUCTS.map(p=>p.category))].sort().map(id=>({id,label:DEMO_CATEGORIES.find(c=>c.id===id)?.label??id})):DEMO_CATEGORIES,[session.online,PRODUCTS]);
   // Um commandId por venda em pagamento: repetir após falha de rede não duplica a venda.
   const saleCommandId = useRef<{ number: number; id: string } | null>(null);
-  const { sale, suspended, lastReceipt, customers } = state;
+  const finalizing = useRef(false);
+  const [checkoutId,setCheckoutId]=useState<string|undefined>();
+  const [recovering,setRecovering]=useState(false);
+  const [pendingReview,setPendingReview]=useState(false);
+  const { sale, suspended, lastReceipt } = state;
+  const customers = session.online?['Consumidor final',...realCustomers.map(c=>c.name)]:state.customers;
 
   const [category, setCategory] = useState<CategoryId | 'todos'>('todos');
   const [query, setQuery] = useState('');
@@ -94,6 +128,7 @@ export default function App() {
   const [eanError, setEanError] = useState<string | null>(null);
   const [method, setMethod] = useState<PaymentMethod>('dinheiro');
   const [modal, setModal] = useState<ModalKind>(null);
+  const [weigh,setWeigh]=useState<Product|null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [discountMode, setDiscountMode] = useState<'value' | 'percent'>(
     sale.discount.kind === 'percent' ? 'percent' : 'value',
@@ -102,7 +137,31 @@ export default function App() {
     sale.discount.kind === 'percent' ? String(sale.discount.percent) : formatBRL(sale.discount.cents),
   );
   const [now, setNow] = useState(() => new Date());
-  const paymentSettings = useMemo(loadPaymentSettings, []);
+  const paymentSettings = settings;
+  const recoverPending=useCallback(async()=>{
+    if(!session.online)return;
+    const pendingKey=storageKey+':pending';
+    let pending:{id:string,number:number}|null=null;
+    try{pending=JSON.parse(localStorage.getItem(pendingKey)??'null');}catch{return;}
+    if(!pending)return;
+    setRecovering(true);
+    try{
+      const {sale:done}=await api.get<{sale:null|{number:number,customer:string|null,subtotal:number,discount:number,total:number,paid:number,change:number,createdAt:number,items:{productId:string,name:string,ean:string|null,unitPrice:number,qty:number}[],payments:{method:PaymentMethod,amount:number}[]}}>('/api/sales/by-command?id='+encodeURIComponent(pending.id));
+      if(done){
+        const r:Receipt={sale:{number:done.number,customer:done.customer??'Consumidor final',lines:done.items.map(i=>({productId:i.productId,qty:i.qty/1000})),discount:{kind:'value',cents:done.discount}},products:done.items.map(i=>({id:i.productId,name:i.name,detail:'',ean:i.ean??'',price:i.unitPrice,category:'',salesRank:0})),method:done.payments[0]?.method??'dinheiro',payments:done.payments,subtotal:done.subtotal,discount:done.discount,total:done.total,received:done.paid,change:done.change,at:new Date(done.createdAt).toISOString()};
+        setState(st=>{const next={...st,sale:st.sale.number===pending!.number?newSale(Math.max(st.nextNumber,done.number+1)):st.sale,suspended:st.suspended.filter(x=>x.number!==pending!.number),nextNumber:Math.max(st.nextNumber+1,done.number+2),lastReceipt:r};localStorage.setItem(storageKey,JSON.stringify(next));localStorage.removeItem(pendingKey);return next;});saleCommandId.current=null;setPendingReview(false);
+        setToast('Venda recuperada do servidor; não é necessário cobrar novamente.');
+      }else{saleCommandId.current=pending;setPendingReview(true);setToast('Venda pendente ainda não registrada. Confira o pagamento antes de finalizar.');}
+    }catch(e){setToast('Não foi possível conferir venda pendente: '+(e as Error).message);return;}
+    setRecovering(false);
+  },[session.online,storageKey]);
+  useEffect(()=>{void recoverPending()},[recoverPending]);
+  async function discardPending(){
+    const key=storageKey+':pending';let p:{id:string}|null=null;try{p=JSON.parse(localStorage.getItem(key)??'null')}catch{}
+    if(!p)return;
+    if(!window.confirm('Confirme que nenhum pagamento foi recebido nesta tentativa (ou foi integralmente estornado).'))return;
+    try{const r=await api.get<{sale:unknown,pix:unknown,canDiscard:boolean}>('/api/sales/by-command?id='+encodeURIComponent(p.id));if(!r.canDiscard){setToast('Há cobrança Pix não resolvida ou venda gravada. Confira antes de descartar.');await recoverPending();return;}localStorage.removeItem(key);saleCommandId.current=null;setCheckoutId(undefined);setPendingReview(false);setRecovering(false);setToast('Tentativa descartada, carrinho preservado.');}catch(e){setToast((e as Error).message);}
+  }
   const cash = useShift(session.online);
   /** Com servidor local, vender exige turno aberto. */
   const needsShift = session.online && cash.info !== null && cash.info.shift === null;
@@ -111,8 +170,8 @@ export default function App() {
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  }, [state]);
+    localStorage.setItem(storageKey, JSON.stringify(state));
+  }, [state, storageKey]);
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 15_000);
@@ -128,8 +187,15 @@ export default function App() {
   const focusScanner = useCallback(() => requestAnimationFrame(() => eanRef.current?.focus()), []);
   useEffect(() => { if (modal === null) focusScanner(); }, [modal, focusScanner]);
 
-  const totals = useMemo(() => computeTotals(sale, CATALOG_BY_ID), [sale]);
-  const products = useMemo(() => filterProducts(PRODUCTS, { category, query, sort }), [category, query, sort]);
+  const totals = useMemo(() => {
+    const base=computeTotals(sale,CATALOG_BY_ID);
+    if(!session.online)return base;
+    const lines=sale.lines.flatMap(l=>{const p=CATALOG_BY_ID.get(l.productId);return p?[{sku:p.id,unit:p.unit??'un' as const,qty:p.unit==='kg'?Math.round(l.qty*1000):l.qty,price:p.price}]:[]});
+    const promo=promotionDiscounts(lines,activePromotions(promotions,Date.now())).discounts.reduce((n,v)=>n+v,0);
+    const discount=Math.min(base.subtotal,base.discount+promo);
+    return {...base,discount,total:base.subtotal-discount};
+  }, [sale,CATALOG_BY_ID,promotions,session.online,now]);
+  const products = useMemo(() => filterProducts(PRODUCTS, { category, query, sort }), [category, query, sort, PRODUCTS]);
 
   const updateSale = (fn: (s: Sale) => Sale) => setState((st) => ({ ...st, sale: fn(st.sale) }));
 
@@ -143,6 +209,7 @@ export default function App() {
   }
 
   function addProduct(id: string) {
+    const p=CATALOG_BY_ID.get(id);if(p?.unit==='kg'){setWeigh(p);return;}
     updateSale((s) => addItem(s, id));
     focusScanner();
   }
@@ -151,13 +218,19 @@ export default function App() {
     e.preventDefault();
     const code = ean.trim();
     if (!code) return;
-    const p = findByEan(PRODUCTS, code);
+    let p: Product|undefined;
+    let qty=1;
+    try {
+      if(session.online){const hit=resolveScan(realCatalog,code);if(hit){p=CATALOG_BY_ID.get(hit.product.id);qty=hit.qty/1000;}}
+      else p=findByEan(PRODUCTS,code);
+    }catch(e){setEanError((e as Error).message);return;}
     if (!p) {
       setEanError(`Código ${code} não encontrado`);
       return;
     }
     setEanError(null);
-    updateSale((s) => addItem(s, p.id));
+    if(p.unit==='kg'&&qty===1&&!/^2\d{12}$/.test(code)){setWeigh(p);setEan('');return;}
+    updateSale((s) => addItem(s, p.id, qty));
     setEan('');
   }
 
@@ -184,13 +257,18 @@ export default function App() {
   const hasItems = sale.lines.length > 0;
 
   function openPayment(m?: PaymentMethod) {
+    if(recovering){setToast('Confira a venda anterior antes de cobrar');return;}
+    if (!ready) {setToast('Aguarde a conexão com o catálogo real');return;}
+    if (sale.lines.some(l=>!CATALOG_BY_ID.has(l.productId))) {setToast('Há produtos indisponíveis no carrinho; suspenda ou cancele e refaça a venda.');return;}
     if (m) setMethod(m);
     if (needsShift) { setToast('Abra o caixa antes de vender'); return; }
     if (!hasItems) { setToast('Adicione itens antes de receber o pagamento'); return; }
+    if(session.online){const key=storageKey+':pending';let old:{number:number,id:string}|null=null;try{old=JSON.parse(localStorage.getItem(key)??'null')}catch{};if(old&&old.number!==sale.number){setToast('Confira a venda pendente antes de iniciar outra');return;}const current=old??{number:sale.number,id:newCommandId()};saleCommandId.current=current;localStorage.setItem(key,JSON.stringify(current));setCheckoutId(current.id);}
     setModal('pay');
   }
 
   function suspendSale() {
+    if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Finalize ou confira a venda pendente antes de suspender');return;}
     if (!hasItems) { setToast('Não há itens para suspender'); return; }
     setState((st) => startNextSale(st, { suspended: [...st.suspended, st.sale] }));
     resetDiscountInputs();
@@ -216,6 +294,7 @@ export default function App() {
   }
 
   function confirmCancel() {
+    if(session.online&&localStorage.getItem(storageKey+':pending')){setModal(null);setToast('Confira o pagamento pendente antes de cancelar');return;}
     setState((st) => ({ ...st, sale: { ...newSale(st.sale.number) } }));
     resetDiscountInputs();
     setModal(null);
@@ -224,10 +303,15 @@ export default function App() {
 
   /** Grava a venda no servidor local (quando há sessão). Devolve o número oficial ou null se falhou. */
   async function recordSale(pay: CheckoutResult, approval?: { username: string; password: string }): Promise<number | null> {
-    if (saleCommandId.current?.number !== sale.number) saleCommandId.current = { number: sale.number, id: newCommandId() };
+    const pendingKey=storageKey+':pending';
+    if (saleCommandId.current?.number !== sale.number) {
+      try{const old=JSON.parse(localStorage.getItem(pendingKey)??'null');if(old?.number===sale.number&&typeof old.id==='string')saleCommandId.current=old;}catch{}
+      if(saleCommandId.current?.number!==sale.number)saleCommandId.current={number:sale.number,id:newCommandId()};
+    }
+    localStorage.setItem(pendingKey,JSON.stringify(saleCommandId.current));
     const items = sale.lines.flatMap((l) => {
       const p = CATALOG_BY_ID.get(l.productId);
-      return p ? [{ productId: p.id, ean: p.ean, name: `${p.name} ${p.detail}`.trim(), unitPrice: p.price, qty: l.qty * 1000 }] : [];
+      return p ? [{ productId: p.id, ean: p.ean || null, name: `${p.name} ${p.detail}`.trim(), unitPrice: p.price, qty: Math.round(l.qty * 1000) }] : [];
     });
     try {
       const r = await command<{ number: number }>(
@@ -238,7 +322,7 @@ export default function App() {
           discount: totals.discount,
           // Dinheiro vai com o valor entregue (o servidor calcula o troco); cartão/Pix/fiado pelo valor base.
           payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base })),
-          fiado: pay.fiado,
+          fiado: pay.fiado?{...pay.fiado,customerId:realCustomers.find(c=>c.name===pay.fiado?.customerId)?.id??pay.fiado.customerId}:null,
           ...(approval ? { approval } : {}),
         },
         saleCommandId.current.id,
@@ -248,18 +332,22 @@ export default function App() {
       if (e instanceof ApiError && e.needsApproval && !approval) {
         const a = await session.requestApproval(e.message);
         if (a) {
-          // Com aprovação o conteúdo muda: precisa de um commandId novo.
-          saleCommandId.current = { number: sale.number, id: newCommandId() };
+          // A aprovação é excluída do hash do comando: mantém a mesma chave.
           return recordSale(pay, a);
         }
         return null;
       }
+      if(!settings.pixDynamic && !settings.point && e instanceof ApiError && e.status>=400 && e.status<500 && e.status!==409){saleCommandId.current=null;localStorage.removeItem(pendingKey);}
+      setPendingReview(!!localStorage.getItem(pendingKey));
       setToast(e instanceof Error ? e.message : 'Não foi possível gravar a venda');
       return null;
     }
   }
 
   async function finalize(pay: CheckoutResult): Promise<boolean> {
+    if(finalizing.current||recovering)return false;
+    finalizing.current=true;
+    try {
     const received = pay.payments.reduce((n, p) => n + (p.method === 'dinheiro' ? pay.cashReceived : p.amount), 0);
     let number = sale.number;
     if (session.online) {
@@ -269,6 +357,7 @@ export default function App() {
     }
     const r: Receipt = {
       sale: { ...sale, number },
+      products: sale.lines.flatMap(l=>{const p=CATALOG_BY_ID.get(l.productId);return p?[p]:[]}),
       method: pay.payments[0]?.method ?? method,
       payments: pay.payments.map((p) => ({ method: p.method, amount: p.amount })),
       installments: pay.cardPlan?.installments,
@@ -280,7 +369,11 @@ export default function App() {
       at: new Date().toISOString(),
     };
     saleCommandId.current = null;
-    setState((st) => startNextSale(session.online ? { ...st, nextNumber: number + 1 } : st, { lastReceipt: r }));
+    const next = startNextSale(session.online ? { ...state, nextNumber: number + 1 } : state,{lastReceipt:r});
+    localStorage.setItem(storageKey,JSON.stringify(next));
+    localStorage.removeItem(storageKey+':pending');
+    setPendingReview(false);setCheckoutId(undefined);
+    setState(next);
     resetDiscountInputs();
     setMethod('dinheiro');
     setModal(null);
@@ -290,6 +383,7 @@ export default function App() {
         (r.change > 0 ? `. Troco: ${formatBRL(r.change)}` : ''),
     );
     return true;
+    } finally {finalizing.current=false;}
   }
 
   // Atalhos de teclado do caixa.
@@ -316,7 +410,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const comingSoon = (label: string) => () => setToast(`${label}: disponível em breve`);
+
 
   const dateLabel = now.toLocaleDateString('pt-BR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
     .replace(/^./, (c) => c.toUpperCase()).replace(/\./g, '');
@@ -324,6 +418,8 @@ export default function App() {
 
   return (
     <div className="app">
+      {pendingReview&&!recovering&&<div className="pending-review" role="status">Pagamento pendente: confira antes de cobrar novamente. <button className="btn" onClick={()=>void recoverPending()}>Conferir venda</button><button className="btn" onClick={()=>void discardPending()}>Descartar tentativa não paga</button></div>}
+      {recovering&&<div role="alert" className="toast error">Conferindo venda pendente. <button className="btn" onClick={()=>void recoverPending()}>Tentar novamente</button></div>}
       {/* ===== Barra superior ===== */}
       <header className="topbar">
         <div className="brand">
@@ -335,10 +431,10 @@ export default function App() {
         </div>
         <nav className="mainnav" aria-label="Módulos">
           <button className="nav-item active" aria-current="page"><Wallet size={16} />Caixa</button>
-          <button className="nav-item" onClick={comingSoon('Produtos')}><Package size={16} />Produtos</button>
-          <button className="nav-item" onClick={comingSoon('Clientes')}><Users size={16} />Clientes</button>
+          <button className="nav-item" onClick={()=>{location.hash='#/gestao/produtos';}}><Package size={16} />Produtos</button>
+          <button className="nav-item" onClick={()=>{location.hash='#/gestao/clientes';}}><Users size={16} />Clientes</button>
           <button className="nav-item" onClick={() => { location.hash = '#/gestao/painel'; }}><ChartNoAxesColumn size={16} />Relatórios</button>
-          <button className="nav-item" onClick={comingSoon('Configurações')}><Settings size={16} />Configurações</button>
+          <button className="nav-item" onClick={()=>{location.hash='#/gestao/configuracoes';}}><Settings size={16} />Configurações</button>
         </nav>
         <div className="topbar-right">
           <button className="icon-btn" aria-label="Notificações" onClick={() => setToast('Nenhuma notificação nova')}>
@@ -518,9 +614,9 @@ export default function App() {
                         </div>
                       </div>
                       <div className="stepper">
-                        <button aria-label={`Diminuir ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, l.qty - 1))}><Minus size={12} /></button>
+                        <button aria-label={`Diminuir ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, Math.round((l.qty - (p.unit==='kg'?0.1:1))*1000)/1000))}><Minus size={12} /></button>
                         <span aria-live="polite">{l.qty}</span>
-                        <button aria-label={`Aumentar ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, l.qty + 1))}><Plus size={12} /></button>
+                        <button aria-label={`Aumentar ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, Math.round((l.qty + (p.unit==='kg'?0.1:1))*1000)/1000))}><Plus size={12} /></button>
                       </div>
                       <span className="num">{formatBRL(p.price)}</span>
                       <strong className="num">{formatBRL(lineSubtotal(l, p))}</strong>
@@ -603,14 +699,16 @@ export default function App() {
 
       {toast && <div className="toast" role="status">{toast}</div>}
 
+      {weigh&&<WeightDialog product={weigh} onClose={()=>setWeigh(null)} onAdd={q=>{updateSale(s=>addItem(s,weigh.id,q));setWeigh(null);focusScanner();}}/>}
       {modal === 'pay' && (
         <PaymentDialog
+          checkoutId={checkoutId}
           total={totals.total}
           initialMethod={method}
           customer={sale.customer}
           settings={paymentSettings}
-          onClose={() => setModal(null)}
-          onConfirm={(r) => void finalize(r)}
+          onClose={()=>{setModal(null);if(session.online&&localStorage.getItem(storageKey+':pending'))setPendingReview(true);}}
+          onConfirm={finalize}
         />
       )}
       {needsShift && modal === null && (
@@ -663,7 +761,11 @@ export default function App() {
       {modal === 'customer' && (
         <CustomerDialog
           onClose={() => setModal(null)}
-          onSave={(name) => {
+          onSave={async (name) => {
+            if(session.online){
+              try {await command('customer.save',{id:newCommandId(),name,cpf:'',phone:'',addresses:[],creditLimit:0,active:true});await reload();}
+              catch(e){setToast((e as Error).message);return;}
+            }
             setState((st) => ({
               ...st,
               customers: st.customers.includes(name) ? st.customers : [...st.customers, name],
@@ -730,7 +832,7 @@ function ReceiptView({ r }: { r: Receipt }) {
       <p>{saleNo(r.sale.number)} · {new Date(r.at).toLocaleString('pt-BR')}<br />Cliente: {r.sale.customer}</p>
       <hr />
       {r.sale.lines.map((l) => {
-        const p = CATALOG_BY_ID.get(l.productId);
+        const p = r.products?.find(p=>p.id===l.productId) ?? DEMO_CATALOG.get(l.productId);
         if (!p) return null;
         return (
           <div key={l.productId} className="r-line">

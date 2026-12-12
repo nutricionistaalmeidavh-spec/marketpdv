@@ -14,13 +14,22 @@ export class ApiError extends Error {
   }
 }
 
+export const isLanCash=()=>location.pathname==='/caixa'&&location.protocol==='https:';
+export const lanToken=()=>localStorage.getItem('marketpdv:movel:token');
 async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+  const lan=isLanCash();
+  const authStatus=lan&&path==='/api/auth/status';
+  if(lan){
+    if(!lanToken()){location.assign('/');throw new ApiError(401,'Pareie o caixa primeiro');}
+    const mapping:Record<string,string>={'/api/auth/status':'/lan/api/eu','/api/auth/login':'/lan/api/login','/api/auth/logout':'/lan/api/logout','/api/command':'/lan/api/command'};
+    path=mapping[path]??'/lan/api/caixa/'+path.slice('/api/'.length);
+  }
   let res: Response;
   try {
     res = await fetch(path, {
       method,
       credentials: 'same-origin',
-      headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+      headers: {...(body!==undefined?{'content-type':'application/json'}:{}),...(lan?{'x-device-token':lanToken()!}:{})},
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -29,7 +38,14 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown):
   // Sem servidor local, o Vite devolve o index.html: trata como indisponível.
   if (!/application\/json/.test(res.headers.get('content-type') ?? '')) throw new ApiError(0, 'Servidor local indisponível');
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if(lan&&res.status===401&&authStatus){localStorage.removeItem('marketpdv:movel:token');location.assign('/');}
   if (!res.ok) throw new ApiError(res.status, String(data.error ?? 'Erro ' + res.status), data);
+  if(authStatus){
+    const d=data as unknown as {device:{role:string},user:SessionUser|null};
+    if(d.device.role!=='caixa'){location.assign('/');throw new ApiError(403,'Dispositivo não é um caixa');}
+    if(d.user)d.user.effectivePermissions=d.user.effectivePermissions.filter(x=>!['users','settings','backup'].includes(x));
+    return {setup:false,user:d.user} as T;
+  }
   return data as T;
 }
 

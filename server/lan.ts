@@ -16,6 +16,8 @@ import { RateLimiter, createSession, publicUser, revokeSession, sessionUser, ver
 import { executeCommand, listCommands } from './commands.ts';
 import { ADMIN_ONLY, can } from './permissions.ts';
 import './commands/index.ts';
+import './routes/index.ts';
+import {findRoute} from './routes.ts';
 import { createDeviceStore, type Device } from './modules/rede/devices.ts';
 import { pairingsFor } from './commands/rede.ts';
 import { privateAddress } from './modules/rede/network.ts';
@@ -130,6 +132,20 @@ export function createLanServer(opts: LanServerOptions): { server: Server; close
       const token = cookie(req);
       const user = sessionUser(db, token, now());
 
+      // Caixa secundário: mesmas leituras, sempre com dispositivo + usuário.
+      // Lista explícita: não expõe configurações, usuários, backup, nem rotas administrativas.
+      if(device.role==='caixa' && url.pathname.startsWith('/lan/api/caixa/')){
+        if(!user)throw new AppError(401,'Entre com seu usuário');
+        const path='/api/'+url.pathname.slice('/lan/api/caixa/'.length);
+        const allowed=['/api/products','/api/customers','/api/promotions','/api/checkout-settings','/api/cash/current','/api/sales/last','/api/sales/by-number','/api/sales/by-command','/api/stock','/api/purchases','/api/compras/sugestao','/api/financeiro','/api/relatorios/registros','/api/comissoes','/api/pix/cobranca','/api/sales/return-preview','/api/sales/exchange-preview','/api/point/start','/api/point/status','/api/point/cancel'];
+        if(!allowed.includes(path))throw new AppError(404,'Não encontrado');
+        const method=req.method??'';if(method!=='GET'&&!(method==='POST'&&['/api/pix/cobranca','/api/sales/return-preview','/api/sales/exchange-preview','/api/point/start','/api/point/cancel'].includes(path)))throw new AppError(405,'Método não permitido');
+        const def=findRoute(method,path);
+        if(!def||!def.permission||!can(user,def.permission))throw new AppError(403,'Seu perfil não permite esta operação');
+        const localUrl=new URL(path+url.search,url.origin);
+        const out=await def.handler({db,req,res,url:localUrl,user,body,setSession:()=>{},clearSession:()=>{}});
+        if(!res.headersSent)return send(res,200,out??{ok:true});return;
+      }
       switch (route) {
         case 'GET /lan/api/eu':
           return send(res, 200, { device: { id: device.id, name: device.name, role: device.role }, user: user ? publicUser(user) : null });
@@ -179,7 +195,7 @@ export function createLanServer(opts: LanServerOptions): { server: Server; close
 
   async function serveStatic(pathname: string, res: ServerResponse) {
     if (!staticRoot) throw new AppError(404, 'Não encontrado');
-    const rel = pathname === '/' || pathname.startsWith('/movel') ? 'movel.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+    const rel = pathname === '/caixa' ? 'index.html' : pathname === '/' || pathname.startsWith('/movel') ? 'movel.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
     const file = normalize(join(staticRoot, rel));
     if (!file.startsWith(staticRoot + sep) || !MIME[extname(file)]) throw new AppError(404, 'Não encontrado');
     let data: Buffer;

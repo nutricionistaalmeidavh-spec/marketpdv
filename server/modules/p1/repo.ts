@@ -123,8 +123,8 @@ export function loadPurchases(db: Db): PurchaseBook {
     id: r.id, name: r.name, document: r.document, phone: r.phone, email: r.email, active: r.active === 1,
   }));
   const purchases: Purchase[] = (db.prepare('SELECT data FROM purchases ORDER BY created_at').all() as Row[]).map((r) => JSON.parse(r.data));
-  const payables: Payable[] = (db.prepare('SELECT * FROM payables ORDER BY due').all() as Row[]).map((r) => ({
-    id: r.id, purchaseId: r.purchase_id, supplierId: r.supplier_id, description: r.description, amount: r.amount, due: r.due, paid: r.paid, kind: r.kind,
+  const payables: Payable[] = (db.prepare(`SELECT p.*,CASE WHEN f.id IS NULL THEN p.paid WHEN f.cancelled=1 THEN p.amount ELSE (CASE WHEN p.amount<0 THEN -1 ELSE 1 END)*COALESCE((SELECT SUM(amount) FROM fin_settlements WHERE account_id=f.id),0) END AS effective_paid FROM payables p LEFT JOIN fin_accounts f ON f.request_id='compra:'||p.id ORDER BY p.due`).all() as Row[]).map((r) => ({
+    id: r.id, purchaseId: r.purchase_id, supplierId: r.supplier_id, description: r.description, amount: r.amount, due: r.due, paid: r.effective_paid, kind: r.kind,
   }));
   return { suppliers, purchases, payables };
 }
@@ -173,10 +173,7 @@ export function saveCustomer(db: Db, c: Customer, now: number): void {
 }
 
 export const loadReceivables = (db: Db, customerId?: string): Receivable[] =>
-  (customerId
-    ? (db.prepare('SELECT * FROM receivables WHERE customer_id = ? ORDER BY due').all(customerId) as Row[])
-    : (db.prepare('SELECT * FROM receivables ORDER BY due').all() as Row[])
-  ).map((r) => ({ id: r.id, customerId: r.customer_id, saleId: r.sale_id, amount: r.amount, paid: r.paid, due: r.due, createdAt: r.created_at }));
+  (db.prepare(`SELECT r.*,CASE WHEN f.id IS NULL THEN r.paid WHEN f.cancelled=1 THEN r.amount ELSE r.amount-f.amount+COALESCE((SELECT SUM(amount) FROM fin_settlements WHERE account_id=f.id),0) END AS effective_paid FROM receivables r LEFT JOIN fin_accounts f ON f.request_id=r.id ${customerId?'WHERE r.customer_id=?':''} ORDER BY r.due`).all(...(customerId?[customerId]:[])) as Row[]).map((r) => ({ id: r.id, customerId: r.customer_id, saleId: r.sale_id, amount: r.amount, paid: r.effective_paid, due: r.due, createdAt: r.created_at }));
 
 export function saveReceivables(db: Db, before: readonly Receivable[], after: readonly Receivable[]): void {
   for (const r of after) {
