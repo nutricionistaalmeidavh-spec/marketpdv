@@ -43,6 +43,7 @@ export function checkCheckoutPix(db:Db,userId:string,id:string,amount:number){
  const r=row(db,id);
  if(!r&&!dynamicEnabled(db))return;
  if(!r&&!amount)return;
+ if(r?.status==='cancelado'&&!amount&&r.user_id===userId)return;
  check(r&&r.user_id===userId&&r.amount===amount&&r.status==='pago'&&!r.sale_id,'Pix dinâmico ainda não confirmado ou valor divergente');
 }
 export function consumeCheckoutPix(db:Db,id:string,saleId:string){db.prepare("UPDATE checkout_pix SET sale_id=? WHERE id=? AND status='pago' AND sale_id IS NULL").run(saleId,id);}

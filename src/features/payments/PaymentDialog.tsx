@@ -36,6 +36,7 @@ export function PaymentDialog({ checkoutId,total, initialMethod, customer, setti
   const [busy, setBusy] = useState(false);
   const [pixConfirmed,setPixConfirmed]=useState(0);
   const [charge,setCharge]=useState<number|null>(null);
+  const [cardConfirmed,setCardConfirmed]=useState(false);
 
   const left = remaining(total, rows);
   const typed = amountText.trim() ? parseBRL(amountText) : left;
@@ -93,7 +94,7 @@ export function PaymentDialog({ checkoutId,total, initialMethod, customer, setti
   const pixAmount = quick ? (method === 'pix' ? total : 0) : rows.filter((r) => r.method === 'pix').reduce((n, r) => n + r.amount, 0);
 
   async function confirm() {
-    if (!ok || busy || (pixAmount>0 && pixConfirmed!==pixAmount && settings.pix)) return;
+    if (!ok || busy || (pixAmount>0 && pixConfirmed!==pixAmount && settings.pix) || (showCredit||ok.payments.some(p=>p.method==='debito'))&&!cardConfirmed) return;
     setBusy(true);
     try{await onConfirm(ok);}finally{setBusy(false);}
   }
@@ -105,7 +106,7 @@ export function PaymentDialog({ checkoutId,total, initialMethod, customer, setti
       onClose={()=>{if(!busy)onClose()}}
       footer={<>
         <button className="btn" onClick={onClose}>Voltar</button>
-        <button className="btn primary" disabled={!ok || busy || (pixAmount>0 && !!settings.pix && pixConfirmed!==pixAmount)} onClick={confirm} data-testid="confirmar-pagamento">
+        <button className="btn primary" disabled={!ok || busy || (pixAmount>0 && !!settings.pix && pixConfirmed!==pixAmount) || (!!ok&&ok.payments.some(p=>p.method==='credito'||p.method==='debito')&&!cardConfirmed)} onClick={confirm} data-testid="confirmar-pagamento">
           <Check size={16} />Confirmar e finalizar
         </button>
       </>}
@@ -182,6 +183,7 @@ export function PaymentDialog({ checkoutId,total, initialMethod, customer, setti
       {pixAmount>0&&settings.pix&&!settings.pixDynamic&&<><PixQr config={settings.pix} amount={pixAmount}/><label><input type="checkbox" checked={pixConfirmed===pixAmount} onChange={e=>setPixConfirmed(e.target.checked?pixAmount:0)}/> Conferi o Pix no banco</label></>}
       {pixAmount > 0 && !settings.pix && <p className="field-error">Cadastre a chave Pix da loja em Configurações.</p>}
 
+      {ok?.payments.some(p=>p.method==='credito'||p.method==='debito')&&<label><input type="checkbox" checked={cardConfirmed} onChange={e=>setCardConfirmed(e.target.checked)}/> Conferi a aprovação na maquininha</label>}
       {showFiado && (
         <div>
           <label className="label" htmlFor="vencimento">Vencimento do fiado ({customer})</label>

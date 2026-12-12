@@ -116,6 +116,7 @@ export default function App() {
   const finalizing = useRef(false);
   const [checkoutId,setCheckoutId]=useState<string|undefined>();
   const [recovering,setRecovering]=useState(false);
+  const [pendingReview,setPendingReview]=useState(false);
   const { sale, suspended, lastReceipt } = state;
   const customers = session.online?['Consumidor final',...realCustomers.map(c=>c.name)]:state.customers;
 
@@ -148,13 +149,19 @@ export default function App() {
       const {sale:done}=await api.get<{sale:null|{number:number,customer:string|null,subtotal:number,discount:number,total:number,paid:number,change:number,createdAt:number,items:{productId:string,name:string,ean:string|null,unitPrice:number,qty:number}[],payments:{method:PaymentMethod,amount:number}[]}}>('/api/sales/by-command?id='+encodeURIComponent(pending.id));
       if(done){
         const r:Receipt={sale:{number:done.number,customer:done.customer??'Consumidor final',lines:done.items.map(i=>({productId:i.productId,qty:i.qty/1000})),discount:{kind:'value',cents:done.discount}},products:done.items.map(i=>({id:i.productId,name:i.name,detail:'',ean:i.ean??'',price:i.unitPrice,category:'',salesRank:0})),method:done.payments[0]?.method??'dinheiro',payments:done.payments,subtotal:done.subtotal,discount:done.discount,total:done.total,received:done.paid,change:done.change,at:new Date(done.createdAt).toISOString()};
-        setState(st=>{const next={...st,sale:st.sale.number===pending!.number?newSale(Math.max(st.nextNumber,done.number+1)):st.sale,suspended:st.suspended.filter(x=>x.number!==pending!.number),nextNumber:Math.max(st.nextNumber+1,done.number+2),lastReceipt:r};localStorage.setItem(storageKey,JSON.stringify(next));localStorage.removeItem(pendingKey);return next;});saleCommandId.current=null;
+        setState(st=>{const next={...st,sale:st.sale.number===pending!.number?newSale(Math.max(st.nextNumber,done.number+1)):st.sale,suspended:st.suspended.filter(x=>x.number!==pending!.number),nextNumber:Math.max(st.nextNumber+1,done.number+2),lastReceipt:r};localStorage.setItem(storageKey,JSON.stringify(next));localStorage.removeItem(pendingKey);return next;});saleCommandId.current=null;setPendingReview(false);
         setToast('Venda recuperada do servidor; não é necessário cobrar novamente.');
-      }else{saleCommandId.current=pending;setToast('Venda pendente ainda não registrada. Confira o pagamento antes de finalizar.');}
+      }else{saleCommandId.current=pending;setPendingReview(true);setToast('Venda pendente ainda não registrada. Confira o pagamento antes de finalizar.');}
     }catch(e){setToast('Não foi possível conferir venda pendente: '+(e as Error).message);return;}
     setRecovering(false);
   },[session.online,storageKey]);
   useEffect(()=>{void recoverPending()},[recoverPending]);
+  async function discardPending(){
+    const key=storageKey+':pending';let p:{id:string}|null=null;try{p=JSON.parse(localStorage.getItem(key)??'null')}catch{}
+    if(!p)return;
+    if(!window.confirm('Confirme que nenhum pagamento foi recebido nesta tentativa (ou foi integralmente estornado).'))return;
+    try{const r=await api.get<{sale:unknown,pix:unknown,canDiscard:boolean}>('/api/sales/by-command?id='+encodeURIComponent(p.id));if(!r.canDiscard){setToast('Há cobrança Pix não resolvida ou venda gravada. Confira antes de descartar.');await recoverPending();return;}localStorage.removeItem(key);saleCommandId.current=null;setCheckoutId(undefined);setPendingReview(false);setRecovering(false);setToast('Tentativa descartada, carrinho preservado.');}catch(e){setToast((e as Error).message);}
+  }
   const cash = useShift(session.online);
   /** Com servidor local, vender exige turno aberto. */
   const needsShift = session.online && cash.info !== null && cash.info.shift === null;
@@ -330,6 +337,7 @@ export default function App() {
         return null;
       }
       if(!settings.pixDynamic && e instanceof ApiError && e.status>=400 && e.status<500 && e.status!==409){saleCommandId.current=null;localStorage.removeItem(pendingKey);}
+      setPendingReview(!!localStorage.getItem(pendingKey));
       setToast(e instanceof Error ? e.message : 'Não foi possível gravar a venda');
       return null;
     }
@@ -363,6 +371,7 @@ export default function App() {
     const next = startNextSale(session.online ? { ...state, nextNumber: number + 1 } : state,{lastReceipt:r});
     localStorage.setItem(storageKey,JSON.stringify(next));
     localStorage.removeItem(storageKey+':pending');
+    setPendingReview(false);setCheckoutId(undefined);
     setState(next);
     resetDiscountInputs();
     setMethod('dinheiro');
@@ -408,6 +417,7 @@ export default function App() {
 
   return (
     <div className="app">
+      {pendingReview&&!recovering&&<div className="pending-review" role="status">Pagamento pendente: confira antes de cobrar novamente. <button className="btn" onClick={()=>void recoverPending()}>Conferir venda</button><button className="btn" onClick={()=>void discardPending()}>Descartar tentativa não paga</button></div>}
       {recovering&&<div role="alert" className="toast error">Conferindo venda pendente. <button className="btn" onClick={()=>void recoverPending()}>Tentar novamente</button></div>}
       {/* ===== Barra superior ===== */}
       <header className="topbar">
@@ -696,7 +706,7 @@ export default function App() {
           initialMethod={method}
           customer={sale.customer}
           settings={paymentSettings}
-          onClose={() => setModal(null)}
+          onClose={()=>{setModal(null);if(session.online&&localStorage.getItem(storageKey+':pending'))setPendingReview(true);}}
           onConfirm={finalize}
         />
       )}
