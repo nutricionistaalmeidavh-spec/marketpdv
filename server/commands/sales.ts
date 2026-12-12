@@ -9,7 +9,7 @@ import { nextNumber, type Db } from '../db.ts';
 import { check, ruleError } from '../errors.ts';
 import { can } from '../permissions.ts';
 import { applySaleEffects, applyRefundEffects } from './operacao.ts';
-import { loadCatalog, loadStock, loadPromotions } from '../modules/p1/repo.ts';
+import { loadCatalog, loadStockSnapshot, loadPromotions } from '../modules/p1/repo.ts';
 import { activePromotions,promotionDiscounts } from '../../src/features/promotions/promotions.ts';
 import { allocateCents } from '../../src/features/shared/rules.ts';
 import { lancarComissaoVenda,estornarComissao,listSellers } from './diferenciais.ts';
@@ -17,7 +17,7 @@ import { getLicense } from '../modules/licenca/instancia.ts';
 
 /** Formas aceitas (P1: crédito, débito e fiado). A coluna é TEXT: novas formas não pedem migration. */
 export const PAYMENT_METHODS = new Set(['dinheiro', 'credito', 'debito', 'pix', 'fiado']);
-const MAX_CENTS = 100_000_000_00; // R$ 100 milhões
+const MAX_CENTS = 100_000_000; // R$ 1 milhão, mesmo limite do domínio
 const int = (v: unknown, min = 0, max = MAX_CENTS) => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max;
 
 export interface SaleInput {
@@ -31,7 +31,7 @@ export interface SaleInput {
 }
 
 /** Total da linha: preço unitário (centavos) × quantidade (milésimos), arredondado. */
-export const lineTotal = (unitPrice: number, qtyMilli: number) => Math.round((unitPrice * qtyMilli) / 1000);
+export const lineTotal = (unitPrice: number, qtyMilli: number) => Number((BigInt(unitPrice)*BigInt(qtyMilli)+500n)/1000n);
 
 export function parseSale(v: unknown): SaleInput {
   if (!v || typeof v !== 'object') throw ruleError('Venda inválida');
@@ -42,7 +42,7 @@ export function parseSale(v: unknown): SaleInput {
     check(typeof i.productId === 'string' && i.productId.length > 0 && i.productId.length <= 64, 'Item sem produto');
     check(typeof i.name === 'string' && i.name.trim() && i.name.length <= 200, 'Item sem nome');
     check(i.ean == null || (typeof i.ean === 'string' && /^\d{1,14}$/.test(i.ean)), 'EAN inválido');
-    check(int(i.unitPrice), 'Preço inválido');
+    check(int(i.unitPrice), 'Preço acima do limite ou inválido');
     check(int(i.qty, 1, 1_000_000_000), 'Quantidade inválida');
     return { productId: i.productId, ean: (i.ean as string | null) ?? null, name: i.name.trim(), unitPrice: i.unitPrice as number, qty: i.qty as number };
   });
@@ -101,6 +101,7 @@ registerCommand<SaleInput, SaleSummary>({
   parse: (v) => {
     const s = parseSale(v);
     const t = saleTotals(s);
+    check(int(t.subtotal)&&int(t.paid),'Subtotal ou pagamento acima do limite');
     check(s.discount <= t.subtotal, 'Desconto maior que o subtotal');
     check(t.paid >= t.total, 'Pagamento não cobre o total');
     // Troco só sai do dinheiro: cartão e Pix não podem passar do que falta pagar.
@@ -116,7 +117,7 @@ registerCommand<SaleInput, SaleSummary>({
     checkPoint(db,user.id,commandId,s.payments);
     checkCheckoutPix(db,user.id,commandId,s.payments.filter(p=>p.method==='pix').reduce((n,p)=>n+p.amount,0));
     const {products}=verifyCatalog(db,s,now);
-    const stock=loadStock(db,products.map(p=>p.id));
+    const stock=loadStockSnapshot(db,products.map(p=>p.id));
     const t = saleTotals(s);
     const id = randomUUID();
     const number = nextNumber(db, 'sale');

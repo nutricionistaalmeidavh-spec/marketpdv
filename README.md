@@ -44,3 +44,10 @@ electron/        casca desktop (contextIsolation + sandbox + preload com allowli
 tests/           testes de domínio
 e2e/             fluxo Playwright e capturas
 ```
+
+## Manual e instalador
+
+- [Manual do cliente](docs/MANUAL.md)
+- [P12–P15: alterações e validação](docs/P12-P15.md)
+- `npm run dist:win` no Windows/Node 22 x64: gera NSIS em release/. Chave pública comercial é opcional; não há dependência paga no núcleo.
+- CI Windows gera instalador e checksum. Não publicar release sem validar a versão e decidir o canal de distribuição.

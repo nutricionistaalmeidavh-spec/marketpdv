@@ -210,9 +210,14 @@ export class RateLimiter {
   /** Registra a tentativa; devolve false quando a chave passou do limite. */
   hit(key: string, now = Date.now()): boolean {
     const list = (this.hits.get(key) ?? []).filter((t) => now - t < this.windowMs);
+    // Não expulsa chaves ainda bloqueadas nem acumula tentativas sem limite.
+    if (!this.hits.has(key) && this.hits.size >= 1000) {
+      for (const [k, times] of this.hits) if (!times.some(t => now - t < this.windowMs)) this.hits.delete(k);
+      if (this.hits.size >= 1000) return false;
+    }
+    if (list.length >= this.max) return false;
     list.push(now);
     this.hits.set(key, list);
-    if (this.hits.size > 1000) for (const k of this.hits.keys()) { this.hits.delete(k); break; }
-    return list.length <= this.max;
+    return true;
   }
 }

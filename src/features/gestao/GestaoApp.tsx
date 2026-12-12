@@ -17,6 +17,7 @@ import { previousPeriod } from '../relatorios/analise.ts';
 import type { SaleRecord } from '../relatorios/tipos.ts';
 import { isDemo, loadFinance, loadProgress, loadSales, saveFinance, saveProgress, today as getToday } from './store.ts';
 
+import {Backups} from './Backups.tsx';
 import {Operacao} from './Operacao.tsx';
 const TABS = [
   { id: 'painel', label: 'Painel', icon: LayoutDashboard },
@@ -36,8 +37,9 @@ const TABS = [
   {id:'assistente',label:'Assistente',icon:HelpCircle},
   {id:'dispositivos',label:'Rede e dispositivos',icon:LayoutDashboard},
   {id:'configuracoes',label:'Configurações',icon:LayoutDashboard},
+  {id:'backups',label:'Backup e restauração',icon:FileText},
 ] as const;
-const permissions:Record<string,string>={painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',vendas:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings'};
+const permissions:Record<string,string>={painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',vendas:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings',backups:'backup'};
 type Tab = (typeof TABS)[number]['id'];
 
 const USER = 'local';
@@ -88,10 +90,12 @@ export default function GestaoApp() {
   useEffect(() => {
     if (!online || !perms.has('reports')) return;
     const from = previousPeriod(period).from;
+    let current=true;
     api
       .get<{ sales: SaleRecord[] }>(`/api/relatorios/registros?de=${from}&ate=${period.to}`)
-      .then((r) => setSales(r.sales))
-      .catch((e) => setToast({ msg: e.message, error: true }));
+      .then((r) => {if(current)setSales(r.sales);})
+      .catch((e) => {if(current)setToast({ msg: e.message, error: true });});
+    return()=>{current=false};
   }, [online, period]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = useCallback((t: string) => {
@@ -125,7 +129,7 @@ export default function GestaoApp() {
     [online, reloadFinance],
   );
 
-  const dre = useMemo(() => buildDre({ sales, accounts: state.accounts, period }), [sales, state.accounts, period]);
+  const dre = useMemo(() => tab==='dre'?buildDre({ sales, accounts: state.accounts, period }):null, [tab,sales, state.accounts, period]);
   const facts = {
     banks: state.banks.length,
     accounts: state.accounts.length,
@@ -167,7 +171,7 @@ export default function GestaoApp() {
       </header>
 
       <main className="g-main">
-        {online&&<nav className="op-nav" aria-label="Operação">{TABS.slice(6).filter(t=>perms.has(permissions[t.id])).map(t=><button key={t.id} className={tab===t.id?"btn active":"btn"} onClick={()=>go(t.id)}>{t.label}</button>)}</nav>}
+        {online&&<nav className="op-nav" aria-label="Operação">{[['Operação',['vendas','produtos','estoque','clientes','compras','promocoes']],['Análise',['sugestao','comissoes','assistente']],['Administração',['dispositivos','configuracoes','backups']]].map(([name,ids])=>{const tabs=TABS.slice(6).filter(t=>(ids as string[]).includes(t.id)&&perms.has(permissions[t.id]));return tabs.length?<div className="op-nav-group" key={name as string}><span>{name}</span><div>{tabs.map(t=><button key={t.id} aria-current={tab===t.id?'page':undefined} className={tab===t.id?'btn active':'btn'} onClick={()=>go(t.id)}>{t.label}</button>)}</div></div>:null;})}</nav>}
         <div className="g-head">
           <h1>{current.label}</h1>
           {showPeriod && (
@@ -189,11 +193,11 @@ export default function GestaoApp() {
 
         {!allowed&&<p className="hint warn">Área indisponível para este perfil ou sem servidor local.</p>}
         {allowed&&<>
-        {extra&&<Operacao key={tab} tab={tab}/>}
+        {extra&&(tab==='backups'?<Backups/>:<Operacao key={tab} tab={tab}/>)}
         {tab === 'painel' && <Painel sales={sales} accounts={state.accounts} period={period} today={today} go={go} />}
         {tab === 'contas' && <Contas state={state} today={today} mutate={mutate} />}
         {tab === 'conciliacao' && <Conciliacao state={state} mutate={mutate} />}
-        {tab === 'dre' && <DreView dre={dre} period={period} />}
+        {tab === 'dre' && dre && <DreView dre={dre} period={period} />}
         {tab === 'relatorios' && (
           <Relatorios sales={sales} accounts={state.accounts} period={period} notify={notify} onExported={() => setProgress((p) => ({ ...p, exported: true }))} />
         )}

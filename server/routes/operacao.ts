@@ -38,7 +38,7 @@ registerRoute({
       const book = repo.loadStock(db, [sku]);
       return { sku, qty: balance(book, sku), avgCost: book.avgCost[sku] ?? 0, lots: lotBalances(book, sku), moves: book.moves.slice(-100).reverse() };
     }
-    const book = repo.loadStock(db, catalog.map((p) => p.id));
+    const book = repo.loadStockSnapshot(db, catalog.map((p) => p.id));
     return {
       items: catalog.map((p) => ({ sku: p.id, name: p.name, qty: balance(book, p.id), avgCost: book.avgCost[p.id] ?? 0 })),
       alerts: stockAlerts(book, catalog, localDate(Date.now())),

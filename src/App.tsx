@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banknote, Barcode, Bell, Calendar, ChartNoAxesColumn, Check, ChevronDown, Clock, CreditCard,
   Diamond, Keyboard, LayoutGrid, List, Minus, Package, Pause, Plus, Printer, ScanLine, Search,
   Settings, ShoppingCart, Square, Tag, Trash2, User, UserPlus, Users, Wallet, X, ShoppingBasket,
-  RotateCcw,
+  RotateCcw,Star,Undo2,
 } from 'lucide-react';
 import { CATALOG_BY_ID as DEMO_CATALOG, CATEGORIES as DEMO_CATEGORIES, PRODUCTS as DEMO_PRODUCTS } from './data/catalog.ts';
 import {
@@ -17,6 +17,7 @@ import { Modal } from './components/Modal.tsx';
 import { useSession } from './auth/AuthGate.tsx';
 import {connectRealtime} from './features/rede/realtime-client.ts';
 import { api, ApiError, command, newCommandId,isLanCash,lanToken } from './api/client.ts';
+import {readFavorites,toggleFavorite,undoLast,type AddEvent} from './features/sales/quick.ts';
 import {WeightDialog} from './features/peripherals/WeightDialog.tsx';
 import { PaymentDialog } from './features/payments/PaymentDialog.tsx';
 import { loadPaymentSettings, type PaymentSettings } from './features/payments/settings.ts';
@@ -95,8 +96,11 @@ export default function App() {
   const [promotions,setPromotions]=useState<PromoRule[]>([]);
   const [ready,setReady]=useState(!session.online);
   const [settings,setSettings]=useState<PaymentSettings>(()=>session.online?{...loadPaymentSettings(),pix:null,applyFees:false}:loadPaymentSettings());
+  const reloadBusy=useRef(false),reloadAgain=useRef(false);
   const reload = useCallback(async()=>{
     if(!session.online)return;
+    if(reloadBusy.current){reloadAgain.current=true;return;}
+    reloadBusy.current=true;
     try {
       const [p,c,promo,config]=await Promise.all([
         api.get<{products:CatalogProduct[]}>('/api/products'),
@@ -104,10 +108,11 @@ export default function App() {
         api.get<{promotions:PromoRule[]}>('/api/promotions'),
         api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean}>('/api/checkout-settings')
       ]);
-      setRealCatalog(p.products);setRealCustomers(c.customers.filter(x=>x.active));setPromotions(promo.promotions);setSettings(s=>({...s,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point}));setReady(true);
+      setRealCatalog(old=>sameData(old,p.products));setRealCustomers(old=>sameData(old,c.customers.filter(x=>x.active)));setPromotions(old=>sameData(old,promo.promotions));setSettings(s=>sameData(s,{...s,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point}));setReady(true);
     } catch(e) {setReady(false);setToast((e as Error).message);}
+    finally{reloadBusy.current=false;if(reloadAgain.current){reloadAgain.current=false;void reload();}}
   },[session.online]);
-  useEffect(()=>{if(!session.online)return;void reload();const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:()=>void reload()});const t=setInterval(()=>void reload(),30000);return()=>{rt.stop();clearInterval(t);}},[reload,session.online]);
+  useEffect(()=>{if(!session.online)return;void reload();const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:topics=>{if(topics==='tudo'||topics.some(t=>t==='produtos'||t==='precos'))void reload()}});const t=setInterval(()=>void reload(),30000);return()=>{rt.stop();clearInterval(t);}},[reload,session.online]);
   const PRODUCTS = useMemo<Product[]>(()=>session.online?realCatalog.filter(p=>p.active).map((p,i)=>({id:p.id,ean:p.eans[0]??'',eans:p.eans,code:p.code,name:p.name,detail:p.detail,category:p.category,price:p.price,unit:p.unit,salesRank:i})):DEMO_PRODUCTS,[session.online,realCatalog]);
   const CATALOG_BY_ID = useMemo(()=>new Map(PRODUCTS.map(p=>[p.id,p])),[PRODUCTS]);
   const CATEGORIES = useMemo(()=>session.online?[...new Set(PRODUCTS.map(p=>p.category))].sort().map(id=>({id,label:DEMO_CATEGORIES.find(c=>c.id===id)?.label??id})):DEMO_CATEGORIES,[session.online,PRODUCTS]);
@@ -124,6 +129,13 @@ export default function App() {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<SortKey>('mais-vendidos');
   const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [visibleCount,setVisibleCount]=useState(80);
+  const [favorites,setFavorites]=useState(()=>readFavorites(localStorage,session.user?.id??'demo'));
+  const [favoriteOnly,setFavoriteOnly]=useState(false);
+  const [history,setHistory]=useState<AddEvent[]>([]);
+  useEffect(()=>{try{localStorage.setItem('marketpdv:favoritos:'+(session.user?.id??'demo'),JSON.stringify(favorites));}catch{}},[favorites,session.user?.id]);
+  useEffect(()=>setHistory([]),[sale.number]);
+  useEffect(()=>setVisibleCount(80),[category,query,sort]);
   const [ean, setEan] = useState('');
   const [eanError, setEanError] = useState<string | null>(null);
   const [method, setMethod] = useState<PaymentMethod>('dinheiro');
@@ -195,9 +207,11 @@ export default function App() {
     const discount=Math.min(base.subtotal,base.discount+promo);
     return {...base,discount,total:base.subtotal-discount};
   }, [sale,CATALOG_BY_ID,promotions,session.online,now]);
-  const products = useMemo(() => filterProducts(PRODUCTS, { category, query, sort }), [category, query, sort, PRODUCTS]);
+  const products = useMemo(() => filterProducts(PRODUCTS, { category, query, sort }).filter(p=>!favoriteOnly||favorites.includes(p.id)), [category, query, sort, PRODUCTS,favoriteOnly,favorites]);
 
-  const updateSale = (fn: (s: Sale) => Sale) => setState((st) => ({ ...st, sale: fn(st.sale) }));
+  const updateSale = useCallback((fn: (s: Sale) => Sale) => {if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira ou descarte a tentativa de pagamento antes de modificar o carrinho.');return;}setState(st=>{const next=fn(st.sale);return next===st.sale?st:{...st,sale:next};});},[session.online,storageKey]);
+  const addTracked=useCallback((id:string,qty=1)=>{if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira o pagamento pendente antes de adicionar itens.');return;}updateSale(s=>addItem(s,id,qty));setHistory(h=>[...h,{sku:id,qty}]);},[session.online,storageKey,updateSale]);
+  const favorite=useCallback((id:string)=>setFavorites(old=>old.includes(id)||old.length<12?toggleFavorite(old,id):old),[]);
 
   function resetDiscountInputs() {
     setDiscountMode('value');
@@ -208,11 +222,10 @@ export default function App() {
     return { ...st, ...extra, sale: newSale(st.nextNumber), nextNumber: st.nextNumber + 1 };
   }
 
-  function addProduct(id: string) {
+  const addProduct=useCallback((id:string)=>{
     const p=CATALOG_BY_ID.get(id);if(p?.unit==='kg'){setWeigh(p);return;}
-    updateSale((s) => addItem(s, id));
-    focusScanner();
-  }
+    addTracked(id);focusScanner();
+  },[CATALOG_BY_ID,addTracked,focusScanner]);
 
   function submitEan(e: React.FormEvent) {
     e.preventDefault();
@@ -230,7 +243,7 @@ export default function App() {
     }
     setEanError(null);
     if(p.unit==='kg'&&qty===1&&!/^2\d{12}$/.test(code)){setWeigh(p);setEan('');return;}
-    updateSale((s) => addItem(s, p.id, qty));
+    addTracked(p.id,qty);
     setEan('');
   }
 
@@ -261,6 +274,7 @@ export default function App() {
     if (!ready) {setToast('Aguarde a conexão com o catálogo real');return;}
     if (sale.lines.some(l=>!CATALOG_BY_ID.has(l.productId))) {setToast('Há produtos indisponíveis no carrinho; suspenda ou cancele e refaça a venda.');return;}
     if (m) setMethod(m);
+    if(session.online&&!cash.info){setToast('Não foi possível conferir o turno. Tente novamente.');void cash.refresh();return;}
     if (needsShift) { setToast('Abra o caixa antes de vender'); return; }
     if (!hasItems) { setToast('Adicione itens antes de receber o pagamento'); return; }
     if(session.online){const key=storageKey+':pending';let old:{number:number,id:string}|null=null;try{old=JSON.parse(localStorage.getItem(key)??'null')}catch{};if(old&&old.number!==sale.number){setToast('Confira a venda pendente antes de iniciar outra');return;}const current=old??{number:sale.number,id:newCommandId()};saleCommandId.current=current;localStorage.setItem(key,JSON.stringify(current));setCheckoutId(current.id);}
@@ -276,6 +290,8 @@ export default function App() {
   }
 
   function resumeSale(n: number) {
+    if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira o pagamento pendente antes de retomar outra venda');return;}
+    setHistory([]);
     setState((st) => {
       const target = st.suspended.find((s) => s.number === n);
       if (!target) return st;
@@ -295,7 +311,7 @@ export default function App() {
 
   function confirmCancel() {
     if(session.online&&localStorage.getItem(storageKey+':pending')){setModal(null);setToast('Confira o pagamento pendente antes de cancelar');return;}
-    setState((st) => ({ ...st, sale: { ...newSale(st.sale.number) } }));
+    setHistory([]);setState((st) => ({ ...st, sale: { ...newSale(st.sale.number) } }));
     resetDiscountInputs();
     setModal(null);
     setToast('Venda cancelada');
@@ -520,8 +536,9 @@ export default function App() {
           </div>
 
           <div className="catalog-head">
-            <h2>Produtos</h2>
+            <h2>Produtos <small className="muted">{products.length} encontrados</small></h2>
             <div className="catalog-tools">
+              <button className={'btn'+(favoriteOnly?' primary':'')} aria-pressed={favoriteOnly} onClick={()=>{setFavoriteOnly(v=>!v);setVisibleCount(80)}}><Star size={15}/> Favoritos</button>
               <label htmlFor="ordem">Ordenar:</label>
               <select id="ordem" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
                 <option value="mais-vendidos">Mais vendidos</option>
@@ -544,21 +561,8 @@ export default function App() {
             </div>
           ) : (
             <div className={view === 'grid' ? 'grid' : 'rows'}>
-              {products.map((p) => (
-                <article key={p.id} className="card">
-                  <ProductArt category={p.category} size={view === 'grid' ? 64 : 36} />
-                  <div className="card-info">
-                    <h4>{p.name}</h4>
-                    <span className="muted">{p.detail}</span>
-                  </div>
-                  <div className="card-foot">
-                    <strong className="price">{formatBRL(p.price)}</strong>
-                    <button className="add-btn" aria-label={`Adicionar ${p.name}`} onClick={() => addProduct(p.id)}>
-                      <Plus size={16} strokeWidth={3} />
-                    </button>
-                  </div>
-                </article>
-              ))}
+              {products.slice(0,visibleCount).map(p=><ProductCard key={p.id} product={p} view={view} add={addProduct} favorite={favorite} starred={favorites.includes(p.id)}/>)}
+              {products.length>visibleCount&&<button className="btn catalog-more" onClick={()=>setVisibleCount(n=>n+80)}>Mostrar mais {Math.min(80,products.length-visibleCount)} de {products.length-visibleCount}</button>}
             </div>
           )}
         </section>
@@ -573,7 +577,7 @@ export default function App() {
                   <RotateCcw size={12} />{suspended.length} suspensa{suspended.length > 1 ? 's' : ''}
                 </button>
               )}
-              <span className="badge">{saleNo(sale.number)}</span>
+              <button className="icon-btn outline" aria-label="Desfazer último item" title="Desfazer última adição" disabled={!history.length||pendingReview} onClick={()=>{if(session.online&&localStorage.getItem(storageKey+':pending'))return;const result=undoLast(sale.lines,history);updateSale(s=>({...s,lines:result.lines}));setHistory(result.history);}}><Undo2 size={16}/></button><span className="badge">{saleNo(sale.number)}</span>
             </div>
           </div>
 
@@ -614,13 +618,13 @@ export default function App() {
                         </div>
                       </div>
                       <div className="stepper">
-                        <button aria-label={`Diminuir ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, Math.round((l.qty - (p.unit==='kg'?0.1:1))*1000)/1000))}><Minus size={12} /></button>
+                        <button aria-label={`Diminuir ${p.name}`} onClick={() => {setHistory([]);updateSale(s=>setQty(s,l.productId,Math.round((l.qty-(p.unit==='kg'?0.1:1))*1000)/1000));}}><Minus size={12} /></button>
                         <span aria-live="polite">{l.qty}</span>
-                        <button aria-label={`Aumentar ${p.name}`} onClick={() => updateSale((s) => setQty(s, l.productId, Math.round((l.qty + (p.unit==='kg'?0.1:1))*1000)/1000))}><Plus size={12} /></button>
+                        <button aria-label={`Aumentar ${p.name}`} onClick={() => {setHistory([]);updateSale(s=>setQty(s,l.productId,Math.round((l.qty+(p.unit==='kg'?0.1:1))*1000)/1000));}}><Plus size={12} /></button>
                       </div>
                       <span className="num">{formatBRL(p.price)}</span>
                       <strong className="num">{formatBRL(lineSubtotal(l, p))}</strong>
-                      <button className="icon-btn danger" aria-label={`Remover ${p.name}`} onClick={() => updateSale((s) => removeItem(s, l.productId))}>
+                      <button className="icon-btn danger" aria-label={`Remover ${p.name}`} onClick={() => {setHistory([]);updateSale(s=>removeItem(s,l.productId));}}>
                         <Trash2 size={15} />
                       </button>
                     </li>
@@ -699,7 +703,7 @@ export default function App() {
 
       {toast && <div className="toast" role="status">{toast}</div>}
 
-      {weigh&&<WeightDialog product={weigh} onClose={()=>setWeigh(null)} onAdd={q=>{updateSale(s=>addItem(s,weigh.id,q));setWeigh(null);focusScanner();}}/>}
+      {weigh&&<WeightDialog product={weigh} onClose={()=>setWeigh(null)} onAdd={q=>{addTracked(weigh.id,q);setWeigh(null);focusScanner();}}/>}
       {modal === 'pay' && (
         <PaymentDialog
           checkoutId={checkoutId}
@@ -852,3 +856,6 @@ function ReceiptView({ r }: { r: Receipt }) {
     </div>
   );
 }
+
+function sameData<T>(old:T,next:T):T{return JSON.stringify(old)===JSON.stringify(next)?old:next;}
+const ProductCard=memo(function ProductCard({product:p,view,add,favorite,starred}:{product:Product,view:'grid'|'list',add:(id:string)=>void,favorite:(id:string)=>void,starred:boolean}){return <article className="card"><button className={'favorite-btn'+(starred?' starred':'')} aria-label={(starred?'Remover dos favoritos ':'Favoritar ')+p.name} aria-pressed={starred} onClick={()=>favorite(p.id)}><Star size={15} fill={starred?'currentColor':'none'}/></button><ProductArt category={p.category} size={view==='grid'?64:36}/><div className="card-info"><h4>{p.name}</h4><span className="muted">{p.detail}</span></div><div className="card-foot"><strong className="price">{formatBRL(p.price)}{p.unit==='kg'&&<small> / kg</small>}</strong><button className="add-btn" aria-label={`Adicionar ${p.name}`} onClick={()=>add(p.id)}><Plus size={16} strokeWidth={3}/></button></div></article>});

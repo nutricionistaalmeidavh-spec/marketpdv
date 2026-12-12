@@ -106,6 +106,19 @@ export function loadStock(db: Db, skus: readonly string[]): StockBook {
   return { lots, moves, avgCost };
 }
 
+/** Recorte de saldos para cálculo de novos movimentos; não usar para exibir histórico. */
+export function loadStockSnapshot(db: Db, skus: readonly string[]): StockBook {
+  if (!skus.length) return { lots: [], moves: [], avgCost: {} };
+  const marks = skus.map(() => '?').join(',');
+  const lots: Lot[] = (db.prepare(`SELECT * FROM stock_lots WHERE sku IN (${marks})`).all(...skus) as Row[]).map((r) => ({
+    id: r.id, sku: r.sku, lot: r.lot, manufactured: r.manufactured, expires: r.expires, cost: r.cost, receivedAt: r.received_at,
+  }));
+  const moves: StockMove[] = (db.prepare(`SELECT sku,lot_key,qty FROM stock_balance WHERE sku IN (${marks}) AND qty<>0`).all(...skus) as Row[]).map(r=>({id:'snapshot:'+JSON.stringify([r.sku,r.lot_key]),sku:r.sku,kind:'ajuste',qty:r.qty,unitCost:0,lotId:r.lot_key||null,reason:'Saldo consolidado',ref:null,at:0}));
+  const avgCost: Record<string, number> = {};
+  for (const r of db.prepare(`SELECT sku, avg_cost FROM stock_cost WHERE sku IN (${marks})`).all(...skus) as Row[]) avgCost[r.sku] = r.avg_cost;
+  return { lots, moves, avgCost };
+}
+
 export function saveStock(db: Db, before: StockBook, after: StockBook, userId: string | null): void {
   const lotIds = new Set(before.lots.map((l) => l.id));
   const insLot = db.prepare('INSERT INTO stock_lots(id,sku,lot,manufactured,expires,cost,received_at) VALUES(?,?,?,?,?,?,?)');

@@ -13,14 +13,14 @@ export const defaultPorts: Required<Ports> = {
   products: db => repo.loadCatalog(db).map(p => ({ ...p, internalCode: p.code })),
   stock: (db, id) => {
     const p = repo.loadCatalog(db).find(x => x.id === id);
-    return p ? {qtyMilli: balance(repo.loadStock(db,[id]),id),minMilli:p.minStock} : null;
+    return p ? {qtyMilli: balance(repo.loadStockSnapshot(db,[id]),id),minMilli:p.minStock} : null;
   },
   applyAdjustments: (db, adjustments, ctx) => {
     const products = new Map(repo.loadCatalog(db).map(p=>[p.id,p]));
     for (const a of adjustments) {
       const p = products.get(a.productId);
       if (!p?.active) throw ruleError('Produto inexistente ou inativo no inventário');
-      const before = repo.loadStock(db,[p.id]);
+      const before = repo.loadStockSnapshot(db,[p.id]);
       const target = balance(before,p.id) + a.qtyMilli;
       if (target < 0) throw ruleError('Contagem negativa');
       // Para lote rastreado não inventar validade nem deslocar saldo entre lotes.
@@ -38,13 +38,13 @@ export const defaultPorts: Required<Ports> = {
     const dates=Array.from({length:days},(_,i)=>addDays(today,i-days+1));
     const indices=new Map(dates.map((d,i)=>[d,i]));
     const catalog=repo.loadCatalog(db).filter(p=>p.active);
-    const book=repo.loadStock(db,catalog.map(p=>p.id));
+    const book=repo.loadStockSnapshot(db,catalog.map(p=>p.id));
     const daily=new Map(catalog.map(p=>[p.id,Array<number>(days).fill(0)]));
     for(const sale of loadSales(db,timestamp(dates[0]),timestamp(addDays(today,1)))) {
       if(sale.status!=='concluida') continue;
       const i=indices.get(localDate(Date.parse(sale.at)));
       if(i===undefined) continue;
-      for(const l of sale.lines){const row=daily.get(l.productId);if(row)row[i]+=l.qtyMilli;}
+      for(const l of sale.lines){const row=daily.get(l.productId);if(row)row[i]+=l.qtyMilli-(l.returnedQtyMilli??0);}
     }
     const pending=new Map<string,number>();
     for(const p of repo.loadPurchases(db).purchases.filter(p=>['enviado','parcial'].includes(p.status)))

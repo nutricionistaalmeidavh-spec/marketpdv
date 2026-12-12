@@ -92,6 +92,7 @@ export interface LocalServerOptions {
   onDbReplaced?: (db: Db) => void;
   /** Pasta do build da tela (dist/) para o app instalado; sem ela, só a API. */
   staticDir?: string;
+  canRestore?:()=>boolean;
 }
 
 export function createLocalServer(opts: LocalServerOptions): Server {
@@ -100,8 +101,11 @@ export function createLocalServer(opts: LocalServerOptions): Server {
   const now = opts.now ?? Date.now;
   const loginLimiter = new RateLimiter(10, 60_000);
   const approvalLimiter = new RateLimiter(10, 60_000);
+  const ipLimiter = new RateLimiter(30,60_000);
+  let active=0;
 
   const server = createServer(async (req, res) => {
+    active++;
     try {
       if (!LOOPBACK.has(req.socket.remoteAddress ?? ''))
         throw new AppError(403, 'Acesso permitido somente neste computador');
@@ -146,14 +150,15 @@ export function createLocalServer(opts: LocalServerOptions): Server {
       if (!route) throw new AppError(404, 'Não encontrado');
       if (!route.public && !user) throw new AppError(401, 'Entre no MarketPDV');
       if (route.permission && !can(user, route.permission)) throw new AppError(403, 'Seu perfil não permite esta operação');
+      if(url.pathname==='/api/backups/restore'&&active>1)throw new AppError(409,'Há operações em andamento. Tente restaurar novamente depois.');
       const out = await route.handler(ctx);
       if (!res.headersSent) send(res, 200, out ?? { ok: true });
     } catch (e) {
       if (res.headersSent) return void res.end();
       if (e instanceof AppError) return send(res, e.status, { error: e.message, ...e.extra });
       console.error('[marketpdv]', e);
-      send(res, 500, { error: 'Erro interno. Nenhum dado foi alterado.' });
-    }
+      send(res, 500, { error: 'Erro interno. Confira a operação antes de repetir.' });
+    }finally{active--;}
   });
 
   const builtin = new Map<string, Route>();
@@ -163,8 +168,9 @@ export function createLocalServer(opts: LocalServerOptions): Server {
   const field = (b: unknown, k: string) =>
     b && typeof b === 'object' ? (b as Record<string, unknown>)[k] : undefined;
 
-  add({ method: 'GET', path: '/api/health', public: true, handler: () => ({ ok: true, schemaVersion: schemaVersion(db) }) });
+  add({ method: 'GET', path: '/api/health', public: true, handler: () => ({ ok: true, schemaVersion: schemaVersion(db),instance:process.env.MARKETPDV_INSTANCE||undefined }) });
 
+  add({method:'GET',path:'/api/update/readiness',public:true,handler:()=>({ready:!db.prepare("SELECT 1 FROM cash_shifts WHERE closed_at IS NULL LIMIT 1").get()&&!db.prepare("SELECT 1 FROM checkout_pix WHERE sale_id IS NULL AND status NOT IN ('cancelado') LIMIT 1").get()&&!db.prepare("SELECT 1 FROM checkout_point WHERE sale_id IS NULL AND status NOT IN ('failed','canceled','expired','refunded') LIMIT 1").get()&&!db.prepare("SELECT 1 FROM print_jobs WHERE status IN ('pendente','enviando','incerto') LIMIT 1").get()})});
   add({
     method: 'GET',
     path: '/api/auth/status',
@@ -190,7 +196,7 @@ export function createLocalServer(opts: LocalServerOptions): Server {
     public: true,
     handler: (ctx) => {
       const username = field(ctx.body, 'username');
-      if (!loginLimiter.hit(clientKey(ctx, username), now())) throw new AppError(429, 'Muitas tentativas; aguarde um minuto');
+      if (!ipLimiter.hit(ctx.req.socket.remoteAddress??'',now()) || !loginLimiter.hit(clientKey(ctx, username), now())) throw new AppError(429, 'Muitas tentativas; aguarde um minuto');
       const u = verifyPassword(db, username, field(ctx.body, 'password'));
       if (!u) {
         audit(db, { action: 'auth.loginFailed', detail: { username: String(username ?? '').slice(0, 40) }, at: now() });
@@ -219,7 +225,7 @@ export function createLocalServer(opts: LocalServerOptions): Server {
     public: true,
     handler: (ctx) => {
       const username = field(ctx.body, 'username');
-      if (!loginLimiter.hit(clientKey(ctx, 'recover:' + String(username)), now()))
+      if (!ipLimiter.hit(ctx.req.socket.remoteAddress??'',now()) || !loginLimiter.hit(clientKey(ctx, 'recover:' + String(username)), now()))
         throw new AppError(429, 'Muitas tentativas; aguarde um minuto');
       const u = recoverWithKey(db, { username, code: field(ctx.body, 'code'), password: field(ctx.body, 'password') });
       audit(db, { action: 'auth.recover', userId: u.id, userName: u.name, entity: u.id, at: now() });
@@ -319,6 +325,10 @@ export function createLocalServer(opts: LocalServerOptions): Server {
       permission: 'backup',
       handler: (ctx) => {
         if (field(ctx.body, 'confirm') !== 'RESTAURAR') throw new AppError(400, 'Digite RESTAURAR para confirmar');
+        if(opts.canRestore&&!opts.canRestore())throw new AppError(409,'Desligue a rede local e aguarde a fila de impressão antes de restaurar.');
+        if(db.prepare('SELECT 1 FROM cash_shifts WHERE closed_at IS NULL LIMIT 1').get())throw new AppError(409,'Feche todos os caixas antes de restaurar.');
+        if(db.prepare("SELECT 1 FROM checkout_pix WHERE sale_id IS NULL AND status NOT IN ('cancelado') LIMIT 1").get()||db.prepare("SELECT 1 FROM checkout_point WHERE sale_id IS NULL AND status NOT IN ('failed','canceled','expired','refunded') LIMIT 1").get())throw new AppError(409,'Resolva pagamentos pendentes antes de restaurar.');
+        if(db.prepare("SELECT 1 FROM print_jobs WHERE status IN ('pendente','enviando','incerto') LIMIT 1").get())throw new AppError(409,'Resolva impressões pendentes antes de restaurar.');
         const who = ctx.user!;
         let out: ReturnType<typeof restoreBackup>;
         try {
@@ -343,6 +353,7 @@ export function createLocalServer(opts: LocalServerOptions): Server {
     });
   }
 
+  server.requestTimeout=30000;server.headersTimeout=10000;server.keepAliveTimeout=5000;
   const realtime=createRealtime(server,{lan:()=>false,secure:false,verifyDevice:()=>null,authorizeLocal:req=>!!sessionUser(db,cookieToken(req),now())});
   const off=onChange(topics=>realtime.changed(...topics));
   server.once('close',()=>{off();realtime.close();});

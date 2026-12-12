@@ -1,0 +1,107 @@
+name: Windows installer
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run dist:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Gerar SHA256 do instalador
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem release/MarketPDV-Setup-*.exe | Select-Object -First 1
+          if (!$f) { throw 'Instalador ausente' }
+          $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($f.Name)" | Set-Content release/SHA256SUMS.txt -Encoding ascii
+      - name: Smoke test NSIS e reinstalação
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem release/MarketPDV-Setup-*.exe | Select-Object -First 1).FullName
+          $root = Join-Path $env:RUNNER_TEMP 'MarketPDV-install'
+          $data = Join-Path $env:RUNNER_TEMP 'marketpdv-smoke-data'
+          $args = "/S /D=$root"
+          $p = Start-Process -FilePath $installer -ArgumentList $args -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "NSIS falhou: $($p.ExitCode)" }
+          $node = Join-Path $root 'resources/runtime/node.exe'
+          $server = Join-Path $root 'resources/app/server/main.ts'
+          $dist = Join-Path $root 'resources/app/dist'
+          if (!(Test-Path $node) -or !(Test-Path $server) -or !(Test-Path (Join-Path $dist 'index.html'))) { throw 'Pacote incompleto' }
+          $env:MARKETPDV_DATA = $data
+          $env:MARKETPDV_STATIC = $dist
+          $env:MARKETPDV_PORT = '4321'
+          function Start-Smoke {
+            $proc = Start-Process -FilePath $node -ArgumentList "--disable-warning=ExperimentalWarning `"$server`"" -PassThru -WindowStyle Hidden
+            for ($i=0; $i -lt 100; $i++) {
+              try { $h = Invoke-RestMethod http://127.0.0.1:4321/api/health; if ($h.ok) { return $proc } } catch {}
+              Start-Sleep -Milliseconds 200
+            }
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            throw 'Servidor empacotado indisponível'
+          }
+          $proc = Start-Smoke
+          try {
+            $u = Invoke-RestMethod http://127.0.0.1:4321/api/auth/setup -Method Post -ContentType 'application/json' -Body '{"name":"Smoke CI","username":"smoke","password":"senha-ci-smoke-123"}'
+            if (!$u.user) { throw 'Primeiro acesso falhou' }
+          } finally { Stop-Process -Id $proc.Id -Force }
+          $p = Start-Process -FilePath $installer -ArgumentList $args -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw 'Reinstalação falhou' }
+          $proc = Start-Smoke
+          try {
+            $status = Invoke-RestMethod http://127.0.0.1:4321/api/auth/status
+            if ($status.setup) { throw 'Dados foram perdidos' }
+            $u = Invoke-RestMethod http://127.0.0.1:4321/api/auth/login -Method Post -ContentType 'application/json' -Body '{"username":"smoke","password":"senha-ci-smoke-123"}'
+            if (!$u.user) { throw 'Login após reinstalação falhou' }
+          } finally { Stop-Process -Id $proc.Id -Force }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MarketPDV-windows-x64
+          path: |
+            release/MarketPDV-Setup-*.exe
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validar versão e origem do tag
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "v$version"
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: actions/download-artifact@v4
+        with:
+          name: MarketPDV-windows-x64
+          path: release
+      - name: Verificar SHA256 e criar release em rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "MarketPDV $GITHUB_REF_NAME" --generate-notes MarketPDV-Setup-*.exe SHA256SUMS.txt

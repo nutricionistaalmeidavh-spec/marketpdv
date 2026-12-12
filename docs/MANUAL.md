@@ -1,0 +1,30 @@
+# Manual do MarketPDV
+
+## Instalação e primeiro acesso
+1. Use o instalador oficial Windows x64 e confira SHA256SUMS.txt. O instalador inclui o runtime; não precisa instalar Node nem contratar serviço externo.
+2. Crie o administrador no primeiro acesso (senha de pelo menos 12 caracteres). Não compartilhe a conta administrativa com caixas.
+3. Cadastre produtos e respectivos preços, EANs, custos e unidades em Gestão > Produtos. Produtos por kg podem ser pesados manualmente ou por balança serial compatível.
+4. Cadastre clientes, configure a chave Pix estática se usar QR e configure impressora em Gestão > Configurações. Sem Pix dinâmico e Point, o recebimento continua manualmente na maquininha/banco.
+5. Abra o turno, informe o fundo de troco e use o caixa. Cupom não fiscal.
+
+## Operação
+- F2 busca; F3 leitor; F5 dinheiro; F6 cartão; F7 Pix; F8 suspender; F9 cancelar; F10 pagamento; F11 último cupom; F12 turno.
+- Favoritos: estrela no produto, até 12 por operador. Desfazer última adição no carrinho. Produto por kg exige pesagem; etiqueta com peso segue automaticamente.
+- Confira o total e o recebimento antes de finalizar. Se a resposta sumir, reabra e confira venda pendente. Não cobre novamente nem descarte tentativa paga.
+- Em Gestão > Vendas / estorno consulte pelo número. Devolva quantidade/mercadoria íntegra; confirme o estorno externo. Troca com crédito direto em dinheiro grava a devolução e nova venda juntas. Fiado em aberto reduz saldo; dívida já recebida requer conciliação.
+- Sangria/suprimento e fechamento: use o menu de caixa e conte o dinheiro físico.
+
+## Gestão
+- Produtos: CSV, EAN, categorias, variantes como produtos filhos, preço e custo; impressão de etiquetas.
+- Estoque: entrada, ajuste, perda, lotes e validade. Compras: fornecedores, pedido e recebimento. Financeiro: contas, recorrências, conciliação OFX e DRE gerencial.
+- Rede: ative somente em rede privada, reinicie e pareie cada terminal com QR/PIN. Use contas distintas. Revogue aparelho perdido. Certificado local precisa ser confiável no aparelho.
+- Integrações opcionais: PSP Pix, Mercado Pago Point e IA. Podem exigir credenciais/taxas externas; nenhuma é necessária para o núcleo. Valide com a adquirente e equipamento antes de usar.
+
+## Backup e atualização
+- Gestão > Backup e restauração cria/verifica backups. Copie .sqlite e .json juntos para outra mídia protegida; contém dados pessoais e credenciais.
+- Feche todos os turnos, resolva cobranças/impressões e desative LAN (reinicie) antes de restaurar. Confira prévia e digite RESTAURAR. O sistema preserva a base anterior e encerra sessões. Não restaure backup antigo sem reconciliar pagamentos externos posteriores.
+- Ao abrir, o sistema verifica nova release estável e pede autorização antes de baixar. Se houver operações pendentes, adia. Instale por cima sem excluir a pasta de dados. Atualizações de schema geram backup prévio.
+- Dados: %APPDATA%/MarketPDV/dados. Nunca apague a pasta para reinstalar. Faça backup externo antes de manutenção.
+
+## Suporte e limites
+Veja [homologação](HOMOLOGACAO-P5-P11.md). Não emite NF-e/NFC-e/SAT. Não há certificação metrológica ou homologação universal de TEF. Equipamentos e provedores precisam de ensaio real. Nunca envie senhas, tokens ou chave privada por mensagens de suporte.

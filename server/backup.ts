@@ -5,7 +5,7 @@
 //   backups/MarketPDV-2026-12-11T22-30-00-000Z-manual.json   { format, sha256, size, schemaVersion, ... }
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync,
+  chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, openSync, readSync, closeSync,
 } from 'node:fs';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -40,7 +40,7 @@ export interface BackupPreview {
 
 export const backupDirOf = (dataDir: string) => join(dataDir, 'backups');
 
-const sha256File = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+const sha256File=(path:string)=>{const fd=openSync(path,'r'),hash=createHash('sha256'),buffer=Buffer.alloc(1024*1024);try{let n:number;while((n=readSync(fd,buffer,0,buffer.length,null))>0)hash.update(buffer.subarray(0,n));return hash.digest('hex');}finally{closeSync(fd);}};
 
 function checkName(name: unknown): string {
   if (typeof name !== 'string' || !NAME.test(name)) throw new AppError(400, 'Backup inválido');
@@ -159,12 +159,11 @@ export function restoreBackup(opts: { db: Db; dbPath: string; dir: string; name:
     for (const ext of ['-wal', '-shm']) rmSync(opts.dbPath + ext, { force: true });
     renameSync(tmp, opts.dbPath);
     const db = openDb(opts.dbPath);
-    // Sessões do backup são antigas: todos entram de novo.
-    db.exec('DELETE FROM sessions');
-    return { db, previous, preview };
+    try{db.exec('DELETE FROM sessions');return { db, previous, preview };}catch(e){db.close();throw e;}
   } catch (e) {
     rmSync(tmp, { force: true });
     // Algo deu errado depois de fechar: volta a base anterior a partir da cópia pre-restore.
+    for(const ext of ['-wal','-shm'])rmSync(opts.dbPath+ext,{force:true});
     copyFileSync(join(opts.dir, previous.name + '.sqlite'), opts.dbPath);
     throw e;
   }

@@ -92,6 +92,7 @@ export function createLanServer(opts: LanServerOptions): { server: Server; close
   const now = opts.now ?? Date.now;
   const pairLimiter = new RateLimiter(10, 60_000);
   const loginLimiter = new RateLimiter(10, 60_000);
+  const ipLimiter=new RateLimiter(30,60000);
   const approvalLimiter = new RateLimiter(10, 60_000);
   const staticRoot = opts.staticDir ? resolve(opts.staticDir) : null;
 
@@ -150,7 +151,7 @@ export function createLanServer(opts: LanServerOptions): { server: Server; close
         case 'GET /lan/api/eu':
           return send(res, 200, { device: { id: device.id, name: device.name, role: device.role }, user: user ? publicUser(user) : null });
         case 'POST /lan/api/login': {
-          if (!loginLimiter.hit(addr + ':' + String(b.username ?? '').slice(0, 40), now())) throw new AppError(429, 'Muitas tentativas; aguarde um minuto');
+          if (!ipLimiter.hit(addr,now())||!loginLimiter.hit(addr + ':' + String(b.username ?? '').toLowerCase().slice(0, 40), now())) throw new AppError(429, 'Muitas tentativas; aguarde um minuto');
           const u = verifyPassword(db, b.username, b.password);
           if (!u) {
             audit(db, { action: 'auth.loginFailed', detail: { username: String(b.username ?? '').slice(0, 40), device: device.name }, at: now() });

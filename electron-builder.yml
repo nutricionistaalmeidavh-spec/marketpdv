@@ -20,10 +20,12 @@ files:
   - package.json
   - '!**/*.test.ts'
 extraResources:
-  - from: build-runtime/node.exe
-    to: runtime/node.exe
-  - from: build-runtime/licenca.jwk.json
-    to: licenca.jwk.json
+  - from: build-runtime
+    to: runtime
+    filter: [node.exe]
+  - from: build-runtime
+    to: .
+    filter: [licenca.jwk.json]
 win:
   target:
     - target: nsis
