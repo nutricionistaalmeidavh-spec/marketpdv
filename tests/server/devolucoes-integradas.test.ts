@@ -1,0 +1,20 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {executeCommand} from '../../server/commands.ts';
+import {freshDb,makeUser,openCash,cmd} from './helpers.ts';
+import {loadSales} from '../../server/modules/relatorios/vendas.ts';
+
+test('devolução parcial estorna valor proporcional, repõe estoque e não duplica',()=>{
+ const db=freshDb();try{const u=makeUser(db,'admin','admin');openCash(db,u,10000);
+ const run=(a:string,d:unknown)=>executeCommand(db,u,cmd(a,d)).result as any;
+ run('product.save',{id:'p',code:'1',eans:[],name:'Arroz',detail:'',category:'mercearia',price:1000,cost:500,unit:'un',minStock:0,active:true});
+ run('stock.receive',{sku:'p',qty:5000,unitCost:500});
+ const sale=run('sale.finalize',{items:[{productId:'p',name:'Arroz',unitPrice:1000,qty:3000}],discount:300,payments:[{method:'dinheiro',amount:2700}]});
+ const c=cmd('sale.return',{saleId:sale.id,reason:'Produto devolvido',lines:[{itemId:'1',qty:1000,restock:true}]});
+ const r=executeCommand(db,u,c).result as any;assert.equal(r.amount,900);assert.equal(executeCommand(db,u,c).replayed,true);
+ assert.equal(db.prepare("SELECT SUM(qty) n FROM stock_moves WHERE sku='p'").get()?.n,3000);
+ assert.equal(loadSales(db,0,Date.now()+10000)[0].returned,900);
+ assert.throws(()=>run('sale.return',{saleId:sale.id,reason:'Excesso',lines:[{itemId:'1',qty:3000,restock:true}]}),/saldo devolvível/);
+ assert.throws(()=>run('sale.cancel',{saleId:sale.id,reason:'Cancelamento indevido'}),/devolução/);
+ }finally{db.close();}
+});
