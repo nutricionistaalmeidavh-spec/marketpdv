@@ -13,6 +13,17 @@ try{
  for(let i=0;i<100;i++){try{if((await fetch(base+'/api/health')).ok)break;}catch{}if(i===99)throw Error('Servidor indisponível');await new Promise(r=>setTimeout(r,150));}
  browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1440,height:900}});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ // Observa commits reais do componente raiz do caixa, sem instrumentar a produção.
+ await page.addInitScript(()=>{
+   window.cashRenderCommits=0;
+   const hook={supportsFiber:true,renderers:new Map(),inject(renderer){this.renderers.set(1,renderer);return 1;},onCommitFiberUnmount(){},onCommitFiberRoot(_id,root){
+     const visit=f=>{if(!f)return null;if(f.type==='div'&&f.memoizedProps?.className==='app')return f;return visit(f.child)||visit(f.sibling);};
+     const app=visit(root.current);
+     if(app?.return?.flags&1)window.cashRenderCommits++;
+   }};
+   window.__REACT_DEVTOOLS_GLOBAL_HOOK__=hook;
+ });
+ await page.clock.install({time:new Date('2026-12-12T12:00:50Z')});
  const post=async(path,data)=>{const r=await page.request.post(base+path,{data});assert.ok(r.ok(),await r.text());return r.json();};
  const get=async(path)=>{const r=await page.request.get(base+path);assert.ok(r.ok(),await r.text());return r.json();};
  const cmd=(action,data)=>post('/api/command',{commandId:randomUUID(),action,data});
@@ -21,6 +32,16 @@ try{
  await cmd('stock.receive',{sku:'arroz',qty:10000,unitCost:500});
  await cmd('cash.open',{opening:10000});
  await page.goto(base+'/');await page.locator('#ean').waitFor();await page.getByText('Arroz Teste',{exact:true}).first().waitFor();
+ await page.waitForTimeout(350);
+ assert.ok(await page.evaluate(()=>window.cashRenderCommits)>0,'instrumentação deve observar os commits iniciais');
+ await page.evaluate(()=>{window.cashRenderCommits=0;});
+ await page.locator('#busca').fill('Arroz');await page.getByText('Arroz Teste',{exact:true}).first().waitFor();await page.waitForTimeout(100);
+ await page.locator('#busca').fill('');await page.locator('#ean').fill('123');await page.locator('#ean').fill('');await page.waitForTimeout(100);
+ assert.equal(await page.evaluate(()=>window.cashRenderCommits),0,'digitação no catálogo e leitor não deve renderizar o caixa inteiro');
+ await page.evaluate(()=>{window.cashRenderCommits=0;});
+ await page.clock.runFor(15000);
+ assert.equal(await page.evaluate(()=>window.cashRenderCommits),0,'relógio sem mudança de promoções não deve renderizar o caixa inteiro');
+
  await page.getByRole('button',{name:'Favoritar Arroz Teste'}).click();await page.getByRole('button',{name:'Favoritos',exact:true}).click();await page.getByRole('button',{name:'Adicionar Arroz Teste'}).click();await page.getByRole('button',{name:'Desfazer último item'}).click();assert.match(await page.getByTestId('total').textContent(),/0,00/);
  await page.getByRole('button',{name:'Favoritos',exact:true}).click();
  await page.locator('#ean').fill('4006381333931');await page.locator('#ean').press('Enter');
