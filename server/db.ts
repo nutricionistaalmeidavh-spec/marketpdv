@@ -90,7 +90,7 @@ export function openDb(path: string, opts: OpenOptions = {}): Db {
   try {
     db.exec('PRAGMA busy_timeout=5000');
     if (path !== ':memory:') db.exec('PRAGMA journal_mode=WAL');
-    db.exec('PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF');
+    db.exec('PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF');
     checkIntegrity(db);
     const pending = pendingMigrations(db);
     const hasData = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
