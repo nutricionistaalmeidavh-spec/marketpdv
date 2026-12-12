@@ -102,6 +102,7 @@ try{
  await page.getByRole('button',{name:'Voltar',exact:true}).click();
  await page.goto(base+'/#/gestao/diagnostico');await page.getByText('SQLite: integridade OK').waitFor();await page.screenshot({path:'artifacts/diagnostico.png'});
  await page.goto(base+'/#/gestao/monitor');await page.getByRole('heading',{name:'Giro, demanda e ruptura'}).waitFor();await page.screenshot({path:'artifacts/alertas.png'});
+ await page.goto(base+'/#/gestao/promocoes');await page.getByLabel('Tipo',{exact:true}).selectOption('kit');await page.getByLabel('Nome da promoção').fill('Combo teste');await page.getByLabel('Produto 1',{exact:true}).selectOption('arroz');await page.getByLabel('Produto 2',{exact:true}).selectOption('feijao');await page.getByLabel('Preço promocional (R$)').fill('15');await page.getByRole('button',{name:'Salvar',exact:true}).click();await page.getByText('Combo teste',{exact:true}).waitFor();await page.screenshot({path:'artifacts/combo.png'});
  assert.deepEqual(errors,[],'nenhum erro de execução no browser');
  console.log('E2E: venda, resposta perdida, recuperação, devolução e etiqueta OK');
 }finally{await browser?.close();server.kill();await new Promise(r=>setTimeout(r,300));rmSync(dir,{recursive:true,force:true});}

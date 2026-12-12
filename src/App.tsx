@@ -17,6 +17,7 @@ import {invalidateReads} from './api/read-cache.ts';
 import {connectRealtime,type Topic} from './features/rede/realtime-client.ts';
 import { api, ApiError, command, newCommandId,isLanCash,lanToken } from './api/client.ts';
 import {undoLast,type AddEvent} from './features/sales/quick.ts';
+import {QuickProductDialog} from './features/sales/QuickProductDialog.tsx';
 import {CashCatalog} from './features/sales/CashCatalog.tsx';
 import {CashClock,useActivePromotions} from './features/sales/CashClock.tsx';
 import {CartItems} from './features/sales/CartItems.tsx';
@@ -81,7 +82,7 @@ function loadState(key: string): Persisted {
 
 const saleNo = (n: number) => `Nº ${String(n).padStart(6, '0')}`;
 
-type ModalKind = null | 'pay' | 'cancel' | 'shortcuts' | 'receipt' | 'customer' | 'suspended' | 'cash-menu' | 'suprimento' | 'sangria' | 'close-shift';
+type ModalKind = null | 'pay' | 'cancel' | 'shortcuts' | 'receipt' | 'customer' | 'suspended' | 'cash-menu' | 'suprimento' | 'sangria' | 'close-shift' | 'quick-product';
 
 declare global {
   interface Window {
@@ -148,6 +149,8 @@ export default function App() {
   useEffect(()=>setHistory(h=>h.length?[]:h),[sale.number]);
   const [method, setMethod] = useState<PaymentMethod>('dinheiro');
   const [modal, setModal] = useState<ModalKind>(null);
+  const openQuickProduct=useCallback(()=>setModal('quick-product'),[]);
+  const canQuickProduct=session.online&&!!session.user?.effectivePermissions.includes('catalog');
   const [weigh,setWeigh]=useState<Product|null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [discountMode, setDiscountMode] = useState<'value' | 'percent'>(
@@ -474,7 +477,7 @@ export default function App() {
       </header>
 
       <main className="workspace">
-        <CashCatalog key={session.user?.id??'demo'} catalog={PRODUCTS} categories={CATEGORIES} operatorId={session.user?.id??'demo'} eanRef={eanRef} searchRef={searchRef} addProduct={addProduct} scan={scan} focusScanner={focusScanner}/>
+        <CashCatalog key={session.user?.id??'demo'} catalog={PRODUCTS} categories={CATEGORIES} operatorId={session.user?.id??'demo'} eanRef={eanRef} searchRef={searchRef} addProduct={addProduct} scan={scan} focusScanner={focusScanner} onQuickProduct={canQuickProduct?openQuickProduct:undefined}/>
 
         {/* ===== Venda ===== */}
         <section className="sale panel" aria-label="Venda em andamento">
@@ -632,6 +635,7 @@ export default function App() {
           </ul>
         </Modal>
       )}
+      {modal === 'quick-product' && canQuickProduct && <QuickProductDialog onClose={()=>setModal(null)} onSaved={()=>{setModal(null);setToast('Produto cadastrado. Busque o item para adicionar à venda.');void reload();}}/>}
       {modal === 'customer' && (
         <CustomerDialog
           onClose={() => setModal(null)}
