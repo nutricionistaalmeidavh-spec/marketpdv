@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Ports } from './ports.ts';
 import * as repo from './p1/repo.ts';
-import { adjustTo, balance, lotBalances } from '../../src/features/stock/ledger.ts';
+import { adjustTo, balance, lotBalances,stockBalances } from '../../src/features/stock/ledger.ts';
 import { addDays, localDate } from '../../src/features/shared/rules.ts';
 import { loadSales } from './relatorios/vendas.ts';
 import { sugerirCompra } from './compras/sugestao.ts';
@@ -12,11 +12,11 @@ const timestamp = (day: string) => Date.parse(day + 'T00:00:00-03:00');
 export const defaultPorts: Required<Ports> = {
   products: db => repo.loadCatalog(db).map(p => ({ ...p, internalCode: p.code })),
   stock: (db, id) => {
-    const p = repo.loadCatalog(db).find(x => x.id === id);
+    const p = repo.loadCatalog(db,[id])[0];
     return p ? {qtyMilli: balance(repo.loadStockSnapshot(db,[id]),id),minMilli:p.minStock} : null;
   },
   applyAdjustments: (db, adjustments, ctx) => {
-    const products = new Map(repo.loadCatalog(db).map(p=>[p.id,p]));
+    const products = new Map(repo.loadCatalog(db,adjustments.map(a=>a.productId)).map(p=>[p.id,p]));
     for (const a of adjustments) {
       const p = products.get(a.productId);
       if (!p?.active) throw ruleError('Produto inexistente ou inativo no inventário');
@@ -49,7 +49,8 @@ export const defaultPorts: Required<Ports> = {
     const pending=new Map<string,number>();
     for(const p of repo.loadPurchases(db).purchases.filter(p=>['enviado','parcial'].includes(p.status)))
       for(const l of p.lines)pending.set(l.sku,(pending.get(l.sku)??0)+Math.max(0,l.qty-l.received));
-    return catalog.map(p=>({productId:p.id,name:p.name,vendasDiarias:daily.get(p.id)!,estoqueMilli:balance(book,p.id),minimoMilli:p.minStock,pedidoAbertoMilli:pending.get(p.id)??0,custoUnitario:book.avgCost[p.id]??p.cost,embalagemMilli:p.unit==='kg'?1:1000}));
+    const quantities=stockBalances(book);
+    return catalog.map(p=>({productId:p.id,name:p.name,vendasDiarias:daily.get(p.id)!,estoqueMilli:quantities.get(p.id)??0,minimoMilli:p.minStock,pedidoAbertoMilli:pending.get(p.id)??0,custoUnitario:book.avgCost[p.id]??p.cost,embalagemMilli:p.unit==='kg'?1:1000}));
   },
   storeSummary: (db,from,to) => {
     const sales=loadSales(db,timestamp(from),timestamp(addDays(to,1))).filter(s=>s.status==='concluida');

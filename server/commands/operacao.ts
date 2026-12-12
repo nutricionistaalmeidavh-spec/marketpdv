@@ -89,7 +89,8 @@ export interface SaleEffectsInput {
  */
 export function applySaleEffects(ctx: Pick<CommandContext, 'db' | 'user' | 'now'>, s: SaleEffectsInput): { shortages: { sku: string; qty: number }[] } {
   return rules(() => {
-    const before = repo.loadCashBook(ctx.db, terminalOf(ctx));
+    const before = repo.loadCashBook(ctx.db, terminalOf(ctx),false);
+    // saleId recém criado, a idempotência é garantida pelo executor e pelo ID único da venda.
     repo.saveCashBook(ctx.db, before, recordSale(before, terminalOf(ctx), s.saleId, s.payments, ctx.now), ctx.user.id);
     const fiado = s.payments.filter((p) => p.method === 'fiado').reduce((n, p) => n + p.amount, 0);
     if (fiado) {
@@ -102,7 +103,7 @@ export function applySaleEffects(ctx: Pick<CommandContext, 'db' | 'user' | 'now'
       repo.saveReceivables(ctx.db,rs,addReceivable(rs,customer,{id,saleId:s.saleId,amount:fiado,due:s.fiado.due},ctx.now));
       linkAccount(ctx.db,ctx.user.id,ctx.now,id,{kind:'receber',category:'fiado',name:'Fiado de venda',party:customer.name,amount:fiado,due:s.fiado.due});
     }
-    const known = new Set(repo.loadCatalog(ctx.db).map((p) => p.id));
+    const known = new Set(repo.loadCatalog(ctx.db,s.items.map(i=>i.productId)).map((p) => p.id));
     const lines = s.items.filter((i) => known.has(i.productId)).map((i) => ({ sku: i.productId, qty: i.qty }));
     const stock = repo.loadStockSnapshot(ctx.db, [...new Set(lines.map((l) => l.sku))]);
     const r = issueSale(stock, s.saleId, lines, localDate(ctx.now), ctx.now);

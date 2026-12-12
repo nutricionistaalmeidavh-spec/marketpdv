@@ -36,7 +36,7 @@ export function loadFinance(): BankState {
 export function saveFinance(s: BankState) {
   if (isDemo()) return;
   try {
-    localStorage.setItem(KEY, JSON.stringify(s));
+    const value=JSON.stringify(s);if(localStorage.getItem(KEY)!==value)localStorage.setItem(KEY,value);
   } catch {
     /* armazenamento cheio: mantém em memória */
   }
@@ -56,7 +56,7 @@ export function loadProgress(user: string): Progress {
 
 export function saveProgress(user: string, p: Progress) {
   try {
-    localStorage.setItem(progressKey(user), JSON.stringify(p));
+    const key=progressKey(user),value=JSON.stringify(p);if(localStorage.getItem(key)!==value)localStorage.setItem(key,value);
   } catch {
     /* ignora */
   }

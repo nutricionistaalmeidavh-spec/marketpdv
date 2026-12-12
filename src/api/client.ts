@@ -1,3 +1,4 @@
+import {cachedReads,CACHE_PATHS,invalidateReads} from './read-cache.ts';
 // Cliente da API local. Toda escrita vai por `command`, com commandId gerado aqui: se a rede
 // falhar no meio, reenviar com o MESMO id é seguro (o servidor devolve o resultado já gravado).
 export class ApiError extends Error {
@@ -51,13 +52,16 @@ async function request<T>(method: 'GET' | 'POST', path: string, body?: unknown):
 
 export const api = {
   get: <T>(path: string) => request<T>('GET', path),
+  cached: <T>(path:string)=>CACHE_PATHS.has(path)?cachedReads.get<T>(path,()=>request<T>('GET',path)):request<T>('GET',path),
   post: <T>(path: string, body: unknown = {}) => request<T>('POST', path, body),
 };
 
 export const newCommandId = (): string => crypto.randomUUID();
 
 export async function command<R>(action: string, data: unknown, commandId = newCommandId()): Promise<R> {
+  if(action.startsWith('product.')||action.startsWith('promotion.'))invalidateReads(['produtos','precos']);
   const out = await api.post<{ result: R }>('/api/command', { commandId, action, data });
+  if(action.startsWith('product.')||action.startsWith('promotion.'))invalidateReads(['produtos','precos']);
   return out.result;
 }
 

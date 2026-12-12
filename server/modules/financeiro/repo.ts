@@ -10,7 +10,7 @@ const ms = (v: string) => Date.parse(v);
 
 type Row = Record<string, string | number | null>;
 
-export function loadFinance(db: Db): BankState {
+export function loadFinanceAccounts(db: Db): Account[] {
   const settlements = new Map<string, Settlement[]>();
   for (const r of db.prepare('SELECT * FROM fin_settlements ORDER BY at, id').all() as Row[]) {
     const list = settlements.get(r.account_id as string) ?? [];
@@ -43,6 +43,11 @@ export function loadFinance(db: Db): BankState {
     ...(r.rule_occurrence ? { ruleOccurrence: r.rule_occurrence as string } : {}),
     ...(r.interest_of ? { interestOf: r.interest_of as string } : {}),
   }));
+  return accounts;
+}
+
+export function loadFinance(db: Db): BankState {
+  const accounts=loadFinanceAccounts(db);
   const rules: RecurringRule[] = (db.prepare('SELECT * FROM fin_rules ORDER BY name').all() as Row[]).map((r) => ({
     id: r.id as string,
     name: r.name as string,

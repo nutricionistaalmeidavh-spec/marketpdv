@@ -9,7 +9,7 @@ import { loopbackAddress, loopbackHost, privateAddress } from './network.ts';
  * ("mudou estoque na revisão 42") e busca o dado pela API, com a própria credencial.
  * Assim nenhum dado de venda trafega pelo canal de broadcast.
  */
-export type Topic = 'produtos' | 'estoque' | 'precos' | 'caixas' | 'vendas' | 'dispositivos';
+export type Topic = 'produtos' | 'estoque' | 'precos' | 'caixas' | 'vendas' | 'dispositivos' | 'clientes' | 'configuracoes' | 'financeiro' | 'compras';
 
 export type ServerMessage =
   | { type: 'ready'; revision: number }

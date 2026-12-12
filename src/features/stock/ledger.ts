@@ -219,15 +219,20 @@ export interface StockAlert {
   detail: string;
 }
 
+export function stockBalances(book:StockBook):Map<string,number>{const bySku=new Map<string,number>();for(const m of book.moves)bySku.set(m.sku,(bySku.get(m.sku)??0)+m.qty);return bySku;}
+
 export function stockAlerts(book: StockBook, catalog: readonly CatalogProduct[], today: string, warnDays = 7): StockAlert[] {
   const out: StockAlert[] = [];
+  const quantities=stockBalances(book),byLot=new Map<string,number>(),lots=new Map<string,Lot[]>();
+  for(const m of book.moves)if(m.lotId)byLot.set(m.lotId,(byLot.get(m.lotId)??0)+m.qty);
+  for(const l of book.lots){const list=lots.get(l.sku)??[];list.push(l);lots.set(l.sku,list);}
   for (const p of catalog) {
     if (!p.active) continue;
-    const qty = balance(book, p.id);
+    const qty = quantities.get(p.id)??0;
     if (qty < 0) out.push({ kind: 'negativo', sku: p.id, name: p.name, qty, detail: 'Saldo negativo: confira entradas e inventário' });
     else if (p.minStock > 0 && qty < p.minStock)
       out.push({ kind: 'abaixo_minimo', sku: p.id, name: p.name, qty, detail: `Mínimo ${p.minStock / 1000}` });
-    for (const l of lotBalances(book, p.id)) {
+    for (const l of (lots.get(p.id)??[]).map(l=>({...l,qty:byLot.get(l.id)??0})).sort((a,b)=>a.expires.localeCompare(b.expires)||a.receivedAt-b.receivedAt)) {
       const st = lotStatus(l.expires, l.qty, today, warnDays);
       if (st === 'vencido' || st === 'vence_logo')
         out.push({ kind: st, sku: p.id, name: p.name, qty: l.qty, detail: `Lote ${l.lot}, validade ${l.expires.split('-').reverse().join('/')}` });
@@ -239,5 +244,5 @@ export function stockAlerts(book: StockBook, catalog: readonly CatalogProduct[],
 
 /** Valor do estoque a custo médio. */
 export function stockValue(book: StockBook, skus: readonly string[]): number {
-  return skus.reduce((n, s) => n + Math.round((Math.max(0, balance(book, s)) * (book.avgCost[s] ?? 0)) / 1000), 0);
+  const bySku=stockBalances(book);return skus.reduce((n, s) => n + Math.round((Math.max(0, bySku.get(s)??0) * (book.avgCost[s] ?? 0)) / 1000), 0);
 }
