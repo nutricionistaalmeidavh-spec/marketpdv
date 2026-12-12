@@ -17,7 +17,7 @@ export interface PaymentDialogProps {
   customer: string;
   settings: PaymentSettings;
   onClose: () => void;
-  onConfirm: (r: CheckoutResult) => void;
+  onConfirm: (r: CheckoutResult) => void | Promise<boolean>;
 }
 
 /**
@@ -88,10 +88,10 @@ export function PaymentDialog({ total, initialMethod, customer, settings, onClos
   const showFiado = quick ? method === 'fiado' : rows.some((r) => r.method === 'fiado');
   const pixAmount = quick ? (method === 'pix' ? total : 0) : rows.filter((r) => r.method === 'pix').reduce((n, r) => n + r.amount, 0);
 
-  function confirm() {
+  async function confirm() {
     if (!ok || busy) return;
     setBusy(true);
-    onConfirm(ok);
+    try{await onConfirm(ok);}finally{setBusy(false);}
   }
 
   return (

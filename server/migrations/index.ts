@@ -10,10 +10,12 @@ import financeiro from './0200_financeiro.ts';
 
 import snapshots from './0400_snapshots.ts';
 
+import financeLinks from './0410_finance_links.ts';
+
 export interface Migration {
   version: number;
   name: string;
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots];
+export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks];

@@ -14,6 +14,8 @@ import { AppError } from './errors.ts';
 import { can, type Permission } from './permissions.ts';
 import { verifyPassword, type User } from './auth.ts';
 import type { RateLimiter } from './auth.ts';
+import { emitChange,type Topic } from './modules/rede/events.ts';
+const TOPICS: Record<string,Topic[]> = { sale:['vendas','estoque','caixas'], product:['produtos','precos'], stock:['estoque'], purchase:['estoque'], cash:['caixas'], receivable:['caixas'], promotion:['precos'] };
 
 export interface CommandContext {
   db: Db;
@@ -109,7 +111,7 @@ export function executeCommand(
   if (!can(user, def.permission)) throw new AppError(403, 'Seu perfil não permite esta operação');
   const data = def.parse(raw);
 
-  return transaction(db, () => {
+  const outcome = transaction(db, () => {
     const base = { db, user, now, commandId };
     let approvedBy: User | null = null;
     const rule = def.approval?.(base, data);
@@ -138,4 +140,6 @@ export function executeCommand(
     ).run(commandId, def.action, user.id, hash, JSON.stringify(def.secretResult ? { secret: true } : result), now);
     return { result, replayed: false };
   });
+  const topics=TOPICS[def.action.split('.')[0]];if(topics)emitChange(...topics);
+  return outcome;
 }

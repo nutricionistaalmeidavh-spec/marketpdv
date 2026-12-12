@@ -135,7 +135,7 @@ registerCommand<SaleInput, SaleSummary>({
     const seller=s.sellerId??listSellers(db).find(x=>x.active&&x.userId===user.id)?.id;
     if(seller){
       const gross=s.items.map(i=>lineTotal(i.unitPrice,i.qty));
-      const discounts=allocateCents(gross,t.discount);
+      const discounts=allocateCents(gross,s.discount);
       lancarComissaoVenda(db,{saleId:id,sellerId:seller,itens:products.map((p,n)=>({category:p.category,netCents:gross[n]-discounts[n]})),now});
     }
     return { id, number, total: t.total, change: t.change, createdAt: now, shortages };
@@ -158,17 +158,22 @@ registerCommand({
     check(sale, 'Venda não encontrada');
     check(!db.prepare('SELECT 1 FROM sale_cancellations WHERE sale_id = ?').get(d.saleId), 'Venda já cancelada');
     const payments=db.prepare('SELECT method,amount FROM sale_payments WHERE sale_id=? ORDER BY line').all(d.saleId) as {method:string;amount:number}[];
-    check(!payments.some(p=>p.method==='fiado'),'Venda a prazo exige devolução específica com estorno financeiro');
+    const debt=db.prepare('SELECT id,cancelled FROM fin_accounts WHERE request_id=?').get('fiado:'+d.saleId) as {id:string;cancelled:number}|undefined;
+    if(payments.some(p=>p.method==='fiado')){
+      check(debt,'Fiado sem vínculo financeiro');
+      check(!db.prepare('SELECT 1 FROM fin_settlements WHERE account_id=?').get(debt.id),'Fiado já recebido: exige estorno financeiro antes do cancelamento');
+      db.prepare("UPDATE fin_accounts SET cancelled=1,cancel_reason=? WHERE id=?").run(d.reason,debt.id);
+    }
     let change=sale.change;
     for(const [i,p] of payments.entries()){
       const take=p.method==='dinheiro'?Math.min(change,p.amount):0;change-=take;
-      if(p.amount>take)applyRefundEffects({db,user,now},{id:d.saleId+':cancel:'+i,saleId:d.saleId,method:p.method as 'dinheiro'|'credito'|'debito'|'pix',amount:p.amount-take,reason:d.reason});
+      if(p.method!=='fiado' && p.amount>take)applyRefundEffects({db,user,now},{id:d.saleId+':cancel:'+i,saleId:d.saleId,method:p.method as 'dinheiro'|'credito'|'debito'|'pix',amount:p.amount-take,reason:d.reason});
     }
     // Reverte exatamente os movimentos originais, inclusive lote, sem recriar validade fictícia.
     const moves=db.prepare("SELECT * FROM stock_moves WHERE ref=? AND kind='venda'").all(d.saleId) as {id:string;sku:string;qty:number;unit_cost:number;lot_id:string|null}[];
     const reverse=db.prepare("INSERT INTO stock_moves(id,sku,kind,qty,unit_cost,lot_id,reason,ref,at,user_id) VALUES(?,?,'devolucao_cliente',?,?,?,?,?,?,?)");
     for(const m of moves)reverse.run('cancel:'+m.id,m.sku,-m.qty,m.unit_cost,m.lot_id,d.reason,d.saleId,now,user.id);
-    estornarComissao(db,{saleId:d.saleId,devolucaoId:'cancel:'+d.saleId,devolvidoCents:sale.total,now});
+    if(sale.total>0)estornarComissao(db,{saleId:d.saleId,devolucaoId:'cancel:'+d.saleId,devolvidoCents:sale.total,now});
     db.prepare('INSERT INTO sale_cancellations(sale_id,reason,user_id,user_name,approved_by,created_at) VALUES(?,?,?,?,?,?)')
       .run(d.saleId, d.reason, user.id, user.name, approvedBy?.name ?? null, now);
     return { saleId: d.saleId, number: sale.number, cancelled: true };

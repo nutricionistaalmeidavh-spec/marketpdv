@@ -2,6 +2,7 @@
 // aqui só carregamos o recorte do banco, aplicamos a regra e gravamos o que mudou.
 import { registerCommand, type CommandContext } from '../commands.ts';
 import { ruleError } from '../errors.ts';
+import { can } from '../permissions.ts';
 import { RuleError } from '../../src/features/shared/rules.ts';
 import { localDate } from '../../src/features/shared/rules.ts';
 import { closeShift, moveCash, openShift, recordReceipt, recordRefund, recordSale, type CloseInput, type PayMethod } from '../../src/features/cash/shift.ts';
@@ -23,6 +24,8 @@ function rules<T>(fn: () => T): T {
     throw e;
   }
 }
+
+import { linkAccount,settleLinked } from '../modules/financeiro/operacao.ts';
 
 const obj = (v: unknown): Record<string, any> => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw ruleError('Dados inválidos');
@@ -95,7 +98,9 @@ export function applySaleEffects(ctx: Pick<CommandContext, 'db' | 'user' | 'now'
       const customer = all.find((c) => c.id === s.fiado!.customerId) ?? all.find((c) => c.name.toLowerCase() === s.fiado!.customerId.trim().toLowerCase());
       if (!customer) throw new RuleError('Cliente não encontrado');
       const rs = repo.loadReceivables(ctx.db, customer.id);
-      repo.saveReceivables(ctx.db, rs, addReceivable(rs, customer, { id: `fiado:${s.saleId}`, saleId: s.saleId, amount: fiado, due: s.fiado.due }, ctx.now));
+      const id='fiado:'+s.saleId;
+      repo.saveReceivables(ctx.db,rs,addReceivable(rs,customer,{id,saleId:s.saleId,amount:fiado,due:s.fiado.due},ctx.now));
+      linkAccount(ctx.db,ctx.user.id,ctx.now,id,{kind:'receber',category:'fiado',name:'Fiado de venda',party:customer.name,amount:fiado,due:s.fiado.due});
     }
     const known = new Set(repo.loadCatalog(ctx.db).map((p) => p.id));
     const lines = s.items.filter((i) => known.has(i.productId)).map((i) => ({ sku: i.productId, qty: i.qty }));
@@ -246,6 +251,11 @@ registerCommand({
     const stock = repo.loadStock(ctx.db, purchase.lines.map((l) => l.sku));
     const r = rules(() => receivePurchase(book, stock, { id: ctx.commandId, at: ctx.now, amount: 0, lines: d.lines }, d.id, ctx.now));
     repo.savePurchases(ctx.db, book, r.book, ctx.now);
+    const known=new Set(book.payables.map(p=>p.id));
+    for(const p of r.book.payables.filter(p=>!known.has(p.id)&&p.amount!==0)){
+      const party=r.book.suppliers.find(s=>s.id===p.supplierId)?.name??'';
+      linkAccount(ctx.db,ctx.user.id,ctx.now,'compra:'+p.id,{kind:p.amount>0?'pagar':'receber',category:p.amount>0?'mercadoria':'credito_fornecedor',name:p.description.slice(0,120),party,amount:Math.abs(p.amount),due:p.due});
+    }
     repo.saveStock(ctx.db, stock, r.stock, ctx.user.id);
     return r.book.purchases.find((p) => p.id === d.id);
   },
@@ -263,6 +273,11 @@ registerCommand({
     const stock = repo.loadStock(ctx.db, purchase.lines.map((l) => l.sku));
     const r = rules(() => returnToSupplier(book, stock, { id: ctx.commandId, ...d }, localDate(ctx.now), ctx.now));
     repo.savePurchases(ctx.db, book, r.book, ctx.now);
+    const known=new Set(book.payables.map(p=>p.id));
+    for(const p of r.book.payables.filter(p=>!known.has(p.id)&&p.amount!==0)){
+      const party=r.book.suppliers.find(s=>s.id===p.supplierId)?.name??'';
+      linkAccount(ctx.db,ctx.user.id,ctx.now,'compra:'+p.id,{kind:p.amount>0?'pagar':'receber',category:p.amount>0?'mercadoria':'credito_fornecedor',name:p.description.slice(0,120),party,amount:Math.abs(p.amount),due:p.due});
+    }
     repo.saveStock(ctx.db, stock, r.stock, ctx.user.id);
     return { ok: true };
   },
@@ -290,10 +305,10 @@ registerCommand({
   action: 'customer.save',
   permission: 'customers',
   parse: (v) => obj(v) as Customer,
-  approval: ({ db }, c) => {
+  approval: ({ db,user }, c) => {
     // Aumentar limite de fiado exige quem tem permissão financeira.
     const old = repo.loadCustomers(db).find((x) => x.id === c.id);
-    return (c.creditLimit ?? 0) > (old?.creditLimit ?? 0) ? { reason: 'Liberar limite de fiado exige aprovação', permission: 'finance' } : null;
+    return !can(user,'finance') && (c.creditLimit ?? 0) > (old?.creditLimit ?? 0) ? { reason: 'Liberar limite de fiado exige aprovação', permission: 'finance' } : null;
   },
   run: ({ db, now }, c) => {
     const v = rules(() => validateCustomer(c, repo.loadCustomers(db)));
@@ -313,6 +328,7 @@ registerCommand({
       if (!['dinheiro', 'pix', 'credito', 'debito'].includes(d.method)) throw new RuleError('Forma de recebimento inválida');
       const rs = repo.loadReceivables(ctx.db, d.customerId);
       const r = settle(rs, d.customerId, d.amount);
+      for(const a of r.applied)settleLinked(ctx.db,ctx.user.id,ctx.now,a.id,a.amount,d.method==='credito'||d.method==='debito'?'cartao':d.method,ctx.commandId+':'+a.id);
       repo.saveReceivables(ctx.db, rs, r.receivables);
       const before = repo.loadCashBook(ctx.db, terminalOf(ctx));
       repo.saveCashBook(ctx.db, before, recordReceipt(before, terminalOf(ctx), { id: ctx.commandId, method: d.method, amount: d.amount, ref: d.customerId }, ctx.now), ctx.user.id);
