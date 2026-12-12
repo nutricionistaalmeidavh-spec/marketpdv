@@ -184,3 +184,6 @@
 .op-search{display:flex;flex-direction:column;gap:6px;max-width:400px;font-size:12px}.op-search input{padding:10px;border:1px solid var(--line);border-radius:8px}.modal .op-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.modal .op-form label{min-width:0}.modal .op-form input:not([type=checkbox]),.modal .op-form select{width:100%;max-width:none}.modal .op-form button{grid-column:1/-1;justify-self:end}@media(max-width:560px){.modal .op-form{grid-template-columns:1fr}}
 
 .op-nav-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:36px;border:0;background:transparent;color:var(--ink-600);text-align:left;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;cursor:pointer;margin-bottom:4px}.op-nav-toggle:focus-visible{outline:2px solid #166534;outline-offset:2px}.op-nav-group .btn{min-height:36px}@media(max-width:900px){.op-nav-toggle,.op-nav-group .btn{min-height:44px}}
+
+/* Mantém cartões e tabelas internas dentro da janela mínima suportada pelo desktop. */
+.g-main,.g-grid,.g-section,.op-nav-group,.table-wrap,.op-table{min-width:0;max-width:100%}.g-main .g-section{overflow-wrap:anywhere}.g-main .table-wrap,.g-main .op-table{overflow-x:auto}.g-main .op-form select,.g-main .op-form input:not([type=checkbox]){min-width:0;max-width:100%}
