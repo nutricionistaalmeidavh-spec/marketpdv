@@ -2,7 +2,8 @@
 type Entry={expires:number,value?:unknown,pending?:Promise<unknown>};
 export class ReadCache{
   private entries=new Map<string,Entry>();
-  constructor(private ttl=15000,private now=Date.now,private limit=32){}
+  private ttl:number;private now:()=>number;private limit:number;
+  constructor(ttl=15000,now=Date.now,limit=32){this.ttl=ttl;this.now=now;this.limit=limit;}
   get<T>(key:string,load:()=>Promise<T>):Promise<T>{
     const old=this.entries.get(key);
     if(old?.pending)return old.pending as Promise<T>;

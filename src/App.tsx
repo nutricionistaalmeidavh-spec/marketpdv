@@ -98,7 +98,7 @@ export default function App() {
   const [promotions,setPromotions]=useState<PromoRule[]>([]);
   const [ready,setReady]=useState(!session.online);
   const [settings,setSettings]=useState<PaymentSettings>(()=>session.online?{...loadPaymentSettings(),pix:null,applyFees:false}:loadPaymentSettings());
-  const reloadBusy=useRef(false),dirty=useRef(new Set<string>());
+  const reloadBusy=useRef(false),dirty=useRef(new Set<string>()),refreshFailed=useRef(false);
   const reload = useCallback(async(topics:Topic[]|'tudo'='tudo')=>{
     if(!session.online)return;
     const all=topics==='tudo';
@@ -118,8 +118,8 @@ export default function App() {
           batch.has('settings')&&api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean}>('/api/checkout-settings').then(config=>setSettings(old=>sameData(old,{...old,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point})))
         ]);
       }
-      setReady(true);
-    }catch(e){setReady(false);dirty.current.clear();setToast((e as Error).message);}
+      refreshFailed.current=false;setReady(true);
+    }catch(e){refreshFailed.current=true;setReady(false);dirty.current.clear();setToast((e as Error).message);}
     finally{reloadBusy.current=false;}
   },[session.online]);
   useEffect(()=>{
@@ -127,7 +127,7 @@ export default function App() {
     const firstLoad=setTimeout(()=>void reload(),500);
     const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:topics=>{clearTimeout(firstLoad);invalidateReads(topics);void reload(topics)}});
     let ticks=0;
-    const t=setInterval(()=>{if(rt.status!=='online'||++ticks%4===0)void reload();},30000);
+    const t=setInterval(()=>{if(refreshFailed.current||rt.status!=='online'||++ticks%4===0)void reload();},30000);
     return()=>{clearTimeout(firstLoad);rt.stop();clearInterval(t);};
   },[reload,session.online]);
   const PRODUCTS = useMemo<Product[]>(()=>session.online?realCatalog.filter(p=>p.active).map((p,i)=>({id:p.id,ean:p.eans[0]??'',eans:p.eans,code:p.code,name:p.name,detail:p.detail,category:p.category,price:p.price,unit:p.unit,salesRank:i})):DEMO_PRODUCTS,[session.online,realCatalog]);
