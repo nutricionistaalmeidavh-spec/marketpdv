@@ -15,11 +15,12 @@ try{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  // Observa commits reais do componente raiz do caixa, sem instrumentar a produção.
  await page.addInitScript(()=>{
-   window.cashRenderCommits=0;
+   window.cashRenderCommits=0;window.catalogCommits=0;window.cartRowCommits=0;
    const hook={supportsFiber:true,renderers:new Map(),inject(renderer){this.renderers.set(1,renderer);return 1;},onCommitFiberUnmount(){},onCommitFiberRoot(_id,root){
      const visit=f=>{if(!f)return null;if(f.type==='div'&&f.memoizedProps?.className==='app')return f;return visit(f.child)||visit(f.sibling);};
      const app=visit(root.current);
      if(app?.return?.flags&1)window.cashRenderCommits++;
+     const count=f=>{if(!f)return;const name=f.type?.name??f.type?.type?.name;if((f.flags&1)&&name==='CashCatalog')window.catalogCommits++;if((f.flags&1)&&name==='CartRow')window.cartRowCommits++;count(f.child);count(f.sibling);};count(root.current);
    }};
    window.__REACT_DEVTOOLS_GLOBAL_HOOK__=hook;
  });
@@ -38,9 +39,11 @@ try{
  await page.locator('#busca').fill('Arroz');await page.getByText('Arroz Teste',{exact:true}).first().waitFor();await page.waitForTimeout(100);
  await page.locator('#busca').fill('');await page.locator('#ean').fill('123');await page.locator('#ean').fill('');await page.waitForTimeout(100);
  assert.equal(await page.evaluate(()=>window.cashRenderCommits),0,'digitação no catálogo e leitor não deve renderizar o caixa inteiro');
+ const typingCommits=await page.evaluate(()=>window.cashRenderCommits);
  await page.evaluate(()=>{window.cashRenderCommits=0;});
  await page.clock.runFor(15000);
  assert.equal(await page.evaluate(()=>window.cashRenderCommits),0,'relógio sem mudança de promoções não deve renderizar o caixa inteiro');
+ console.log('P12_RENDER '+JSON.stringify({typingCommits,clockCommits:await page.evaluate(()=>window.cashRenderCommits)}));
 
  await page.getByRole('button',{name:'Favoritar Arroz Teste'}).click();await page.getByRole('button',{name:'Favoritos',exact:true}).click();await page.getByRole('button',{name:'Adicionar Arroz Teste'}).click();await page.getByRole('button',{name:'Desfazer último item'}).click();assert.match(await page.getByTestId('total').textContent(),/0,00/);
  await page.getByRole('button',{name:'Favoritos',exact:true}).click();

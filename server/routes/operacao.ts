@@ -2,7 +2,6 @@
 import { registerRoute } from '../routes.ts';
 import { AppError } from '../errors.ts';
 import { localDate } from '../../src/features/shared/rules.ts';
-import { operatorView } from '../../src/features/cash/shift.ts';
 import { balance, lotBalances, stockAlerts,stockBalances } from '../../src/features/stock/ledger.ts';
 import { activePromotions } from '../../src/features/promotions/promotions.ts';
 import { openBalance } from '../../src/features/customers/customers.ts';
@@ -13,9 +12,10 @@ registerRoute({
   path: '/api/cash/current',
   permission: 'cash',
   handler: ({ db, user }) => {
-    const book = repo.loadCashBook(db, user!.id);
-    const shift = book.shifts[0];
-    return shift ? { shift: { id: shift.id, opening: shift.opening, openedAt: shift.openedAt, blind: shift.blind }, summary: operatorView(book, shift) } : { shift: null };
+    const shift=repo.loadCashBook(db,user!.id,false).shifts[0];
+    if(!shift)return {shift:null};
+    const summary=repo.readShiftSummary(db,shift);
+    return {shift:{id:shift.id,opening:shift.opening,openedAt:shift.openedAt,blind:shift.blind},summary:shift.blind?{blind:true,sales:summary.sales,supplies:summary.supplies,withdrawals:summary.withdrawals}:{blind:false,...summary}};
   },
 });
 

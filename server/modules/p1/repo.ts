@@ -1,7 +1,7 @@
 // Leitura/gravação das tabelas P1 a partir dos modelos de domínio em src/features.
 // Padrão: carregar o recorte necessário num "book", aplicar a regra pura e gravar só o que é novo.
 import type { Db } from '../../db.ts';
-import type { CashBook, CashMove, Shift } from '../../../src/features/cash/shift.ts';
+import {PAY_METHODS, type ShiftSummary, type PayMethod, type CashBook, type CashMove, type Shift} from '../../../src/features/cash/shift.ts';
 import type { CatalogProduct } from '../../../src/features/catalog/products.ts';
 import type { Lot, StockBook, StockMove } from '../../../src/features/stock/ledger.ts';
 import type { Payable, Purchase, PurchaseBook, Supplier } from '../../../src/features/purchases/purchases.ts';
@@ -44,6 +44,18 @@ export function loadCashBook(db: Db, terminal: string, includeMoves = true): Cas
   return { shifts, moves };
 }
 
+/** Agrega no SQLite sem transportar o ledger para o renderer a cada consulta. */
+export function readShiftSummary(db:Db,shift:Shift):ShiftSummary{
+  const byMethod=Object.fromEntries(PAY_METHODS.map(m=>[m,0])) as Record<PayMethod,number>;
+  let supplies=0,withdrawals=0;
+  for(const r of db.prepare('SELECT kind,method,SUM(amount) amount FROM cash_moves WHERE shift_id=? GROUP BY kind,method').all(shift.id) as Row[]){
+    if(r.kind==='suprimento')supplies+=r.amount;
+    else if(r.kind==='sangria')withdrawals+=r.amount;
+    else byMethod[r.method as PayMethod]+=(r.kind==='estorno'?-1:1)*r.amount;
+  }
+  const sales=Number(db.prepare("SELECT COUNT(DISTINCT ref) n FROM cash_moves WHERE shift_id=? AND kind='venda' AND ref IS NOT NULL AND ref<>''").get(shift.id)?.n??0);
+  return {byMethod,supplies,withdrawals,sales,expectedCash:shift.opening+supplies-withdrawals+byMethod.dinheiro};
+}
 export function loadShift(db: Db, id: string): CashBook {
   const s = db.prepare('SELECT * FROM cash_shifts WHERE id = ?').get(id) as Row | undefined;
   if (!s) return { shifts: [], moves: [] };

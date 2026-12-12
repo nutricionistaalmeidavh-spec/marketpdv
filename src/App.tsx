@@ -1,9 +1,8 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Banknote, Barcode, Bell, Calendar, ChartNoAxesColumn, Check, ChevronDown, Clock, CreditCard,
-  Diamond, Keyboard, LayoutGrid, List, Minus, Package, Pause, Plus, Printer, ScanLine, Search,
-  Settings, ShoppingCart, Square, Tag, Trash2, User, UserPlus, Users, Wallet, X, ShoppingBasket,
-  RotateCcw,Star,Undo2,
+  Banknote, Bell, ChartNoAxesColumn, Check, ChevronDown, CreditCard,
+  Diamond, Keyboard, Minus, Package, Pause, Printer, Settings, ShoppingCart, Square, Tag,
+  User, UserPlus, Users, Wallet, X, RotateCcw,Undo2,
 } from 'lucide-react';
 import { CATALOG_BY_ID as DEMO_CATALOG, CATEGORIES as DEMO_CATEGORIES, PRODUCTS as DEMO_PRODUCTS } from './data/catalog.ts';
 import {
@@ -11,8 +10,7 @@ import {
 } from './domain/cart.ts';
 import { formatBRL, parseBRL, type Cents } from './domain/money.ts';
 import {findByEan} from './domain/search.ts';
-import type { CategoryId, PaymentMethod, Sale, Product } from './domain/types.ts';
-import { CategoryIcon, ProductArt } from './components/ProductArt.tsx';
+import type { PaymentMethod, Sale, Product } from './domain/types.ts';
 import { Modal } from './components/Modal.tsx';
 import { useSession } from './auth/AuthGate.tsx';
 import {invalidateReads} from './api/read-cache.ts';
@@ -126,11 +124,11 @@ export default function App() {
   },[session.online]);
   useEffect(()=>{
     if(!session.online)return;
-    void reload();
-    const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:topics=>{invalidateReads(topics);void reload(topics)}});
+    const firstLoad=setTimeout(()=>void reload(),500);
+    const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:topics=>{clearTimeout(firstLoad);invalidateReads(topics);void reload(topics)}});
     let ticks=0;
     const t=setInterval(()=>{if(rt.status!=='online'||++ticks%4===0)void reload();},30000);
-    return()=>{rt.stop();clearInterval(t);};
+    return()=>{clearTimeout(firstLoad);rt.stop();clearInterval(t);};
   },[reload,session.online]);
   const PRODUCTS = useMemo<Product[]>(()=>session.online?realCatalog.filter(p=>p.active).map((p,i)=>({id:p.id,ean:p.eans[0]??'',eans:p.eans,code:p.code,name:p.name,detail:p.detail,category:p.category,price:p.price,unit:p.unit,salesRank:i})):DEMO_PRODUCTS,[session.online,realCatalog]);
   const CATALOG_BY_ID = useMemo(()=>new Map(PRODUCTS.map(p=>[p.id,p])),[PRODUCTS]);
