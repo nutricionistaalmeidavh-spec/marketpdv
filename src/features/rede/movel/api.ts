@@ -1,3 +1,4 @@
+import {createInventoryQueue} from './inventory-queue.ts';
 // Cliente da API da rede local para o celular. O token do aparelho fica no localStorage
 // (só deste site, só HTTPS); o login do usuário vai em cookie HttpOnly.
 const TOKEN_KEY = 'marketpdv:movel:token';
@@ -60,32 +61,10 @@ export const api = {
  * Fila de contagens: se o Wi-Fi cair no meio do corredor, a contagem fica guardada e é reenviada
  * depois com o MESMO commandId, então o servidor nunca conta duas vezes.
  */
-export interface Pending {
-  commandId: string;
-  action: string;
-  data: unknown;
-}
-export const queue = {
-  all: (): Pending[] => JSON.parse(localStorage.getItem(QUEUE_KEY) ?? '[]'),
-  push(p: Pending) {
-    localStorage.setItem(QUEUE_KEY, JSON.stringify([...queue.all(), p]));
-  },
-  async flush(): Promise<number> {
-    let sent = 0;
-    for (const p of queue.all()) {
-      try {
-        await api.command(p.action, p.data, p.commandId);
-      } catch (e) {
-        // Nunca descartar contagem rejeitada. Mantém a fila para conferência/reenvio.
-        if ((e as ApiError).status === 0) break;
-        throw e;
-      }
-      localStorage.setItem(QUEUE_KEY, JSON.stringify(queue.all().filter((x) => x.commandId !== p.commandId)));
-      sent++;
-    }
-    return sent;
-  },
-};
+export const queue = createInventoryQueue(
+  {getItem: key => localStorage.getItem(key), setItem: (key,value) => localStorage.setItem(key,value)},
+  QUEUE_KEY, p => api.command(p.action,p.data,p.commandId), e => e instanceof ApiError && e.status===0,
+);
 
 export const brl = (c: number) => (c / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 export const qty = (m: number, unit = 'un') => (m / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 3 }) + ' ' + unit;

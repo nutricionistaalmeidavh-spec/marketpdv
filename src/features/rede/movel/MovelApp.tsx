@@ -37,7 +37,7 @@ export function MovelApp() {
       token,
       onStatus: (s) => {
         setStatus(s);
-        if (s === 'online') void queue.flush().catch(e=>setFatal('Contagens pendentes: '+e.message));
+        if (s === 'online' && me.user) void queue.flush().catch(e=>setFatal('Contagens pendentes: '+e.message));
         if (s === 'revogado') {
           setToken(null);
           setTok(null);
@@ -224,6 +224,7 @@ function Inventario({ me, onLogin }: { me: Me; onLogin: () => void }) {
     if (!p) return setMsg('Produto não encontrado: ' + code);
     names.current.set(p.id, p.name);
     const pend = { commandId: crypto.randomUUID(), action: 'inventario.contar', data: { sessionId, productId: p.id, qtyMilli: milli, mode: 'somar' } };
+    try { queue.push(pend); setPending(queue.all().length); } catch(e) { return setMsg((e as Error).message); }
     setLinhas((ls) => {
       const i = ls.findIndex((l) => l.product.id === p!.id);
       if (i < 0) return [{ product: p!, milli }, ...ls];
@@ -231,17 +232,12 @@ function Inventario({ me, onLogin }: { me: Me; onLogin: () => void }) {
       copy[i] = { ...copy[i], milli: copy[i].milli + milli };
       return copy;
     });
-    try {
-      await api.command(pend.action, pend.data, pend.commandId);
-    } catch (e) {
-      if ((e as ApiError).status !== 0) return setMsg((e as Error).message);
-      queue.push(pend);
-      setPending(queue.all().length);
-    }
+    try { await queue.flush(); } catch(e) { setMsg((e as Error).message); }
+    finally { setPending(queue.all().length); }
   };
 
   const fechar = async () => {
-    await queue.flush();
+    try { await queue.flush(); } catch(e) { return setMsg((e as Error).message); }
     setPending(queue.all().length);
     if (queue.all().length) return setMsg('Ainda há contagens sem enviar. Volte ao Wi-Fi da loja.');
     try {
@@ -308,13 +304,9 @@ function Inventario({ me, onLogin }: { me: Me; onLogin: () => void }) {
     // Corrigir é "definir" o total novo, para não depender da ordem das mensagens.
     const total = Math.max(0, l.milli + sign * 1000);
     const pend = { commandId: crypto.randomUUID(), action: 'inventario.contar', data: { sessionId, productId: l.product.id, qtyMilli: total, mode: 'definir' } };
+    try { queue.push(pend); setPending(queue.all().length); } catch(e) { return setMsg((e as Error).message); }
     setLinhas((ls) => ls.map((x) => (x.product.id === l.product.id ? { ...x, milli: total } : x)));
-    api.command(pend.action, pend.data, pend.commandId).catch((e: ApiError) => {
-      if (e.status === 0) {
-        queue.push(pend);
-        setPending(queue.all().length);
-      } else setMsg(e.message);
-    });
+    void queue.flush().catch(e=>setMsg((e as Error).message)).finally(()=>setPending(queue.all().length));
   }
 }
 
