@@ -5,6 +5,7 @@ import { formatBRL, parseBRL } from '../../domain/money.ts';
 import { addDays, localDate } from '../shared/rules.ts';
 import { METHOD_LABEL, type PayMethod } from '../cash/shift.ts';
 import { checkout, remaining, type CheckoutResult, type PaymentRow } from './checkout.ts';
+import {PointPayment} from './PointPayment.tsx';
 import {PixCobranca} from '../diferenciais/PixCobranca.tsx';
 import { PixQr } from './PixQr.tsx';
 import type { PaymentSettings } from './settings.ts';
@@ -37,6 +38,7 @@ export function PaymentDialog({ checkoutId,total, initialMethod, customer, setti
   const [pixConfirmed,setPixConfirmed]=useState(0);
   const [charge,setCharge]=useState<number|null>(null);
   const [cardConfirmed,setCardConfirmed]=useState(false);
+  const [pointPaid,setPointPaid]=useState<{amountCents:number,method:string,installments:number}|null>(null);
 
   const left = remaining(total, rows);
   const typed = amountText.trim() ? parseBRL(amountText) : left;
@@ -93,8 +95,11 @@ export function PaymentDialog({ checkoutId,total, initialMethod, customer, setti
   const showFiado = quick ? method === 'fiado' : rows.some((r) => r.method === 'fiado');
   const pixAmount = quick ? (method === 'pix' ? total : 0) : rows.filter((r) => r.method === 'pix').reduce((n, r) => n + r.amount, 0);
 
+  const cards=ok?.payments.filter(p=>p.method==='credito'||p.method==='debito')??[];
+  const card=cards.length===1?cards[0]:null;
+  const cardOk=!cards.length||(settings.point?!!card&&pointPaid?.amountCents===card.amount&&pointPaid.method===card.method&&pointPaid.installments===(card.method==='credito'?installments:1):cardConfirmed);
   async function confirm() {
-    if (!ok || busy || (pixAmount>0 && pixConfirmed!==pixAmount && settings.pix) || (showCredit||ok.payments.some(p=>p.method==='debito'))&&!cardConfirmed) return;
+    if (!ok || busy || (pixAmount>0 && pixConfirmed!==pixAmount && settings.pix) || !cardOk) return;
     setBusy(true);
     try{await onConfirm(ok);}finally{setBusy(false);}
   }
@@ -106,7 +111,7 @@ export function PaymentDialog({ checkoutId,total, initialMethod, customer, setti
       onClose={()=>{if(!busy)onClose()}}
       footer={<>
         <button className="btn" onClick={onClose}>Voltar</button>
-        <button className="btn primary" disabled={!ok || busy || (pixAmount>0 && !!settings.pix && pixConfirmed!==pixAmount) || (!!ok&&ok.payments.some(p=>p.method==='credito'||p.method==='debito')&&!cardConfirmed)} onClick={confirm} data-testid="confirmar-pagamento">
+        <button className="btn primary" disabled={!ok || busy || (pixAmount>0 && !!settings.pix && pixConfirmed!==pixAmount) || !cardOk} onClick={confirm} data-testid="confirmar-pagamento">
           <Check size={16} />Confirmar e finalizar
         </button>
       </>}
@@ -183,7 +188,9 @@ export function PaymentDialog({ checkoutId,total, initialMethod, customer, setti
       {pixAmount>0&&settings.pix&&!settings.pixDynamic&&<><PixQr config={settings.pix} amount={pixAmount}/><label><input type="checkbox" checked={pixConfirmed===pixAmount} onChange={e=>setPixConfirmed(e.target.checked?pixAmount:0)}/> Conferi o Pix no banco</label></>}
       {pixAmount > 0 && !settings.pix && <p className="field-error">Cadastre a chave Pix da loja em Configurações.</p>}
 
-      {ok?.payments.some(p=>p.method==='credito'||p.method==='debito')&&<label><input type="checkbox" checked={cardConfirmed} onChange={e=>setCardConfirmed(e.target.checked)}/> Conferi a aprovação na maquininha</label>}
+      {cards.length>0&&!settings.point&&<label><input type="checkbox" checked={cardConfirmed} onChange={e=>setCardConfirmed(e.target.checked)}/> Conferi a aprovação na maquininha</label>}
+      {settings.point&&card&&checkoutId&&<PointPayment id={checkoutId} amount={card.amount} method={card.method as 'credito'|'debito'} installments={card.method==='credito'?installments:1} onApproved={setPointPaid}/>}
+      {settings.point&&cards.length>1&&<p role="alert">Point aceita uma modalidade de cartão por venda; combine com dinheiro/Pix/fiado.</p>}
       {showFiado && (
         <div>
           <label className="label" htmlFor="vencimento">Vencimento do fiado ({customer})</label>

@@ -12,6 +12,7 @@ import { aiSettings, commissionEntries, listSellers, paymentSettings } from '../
 import { ask } from '../modules/ia/assistente.ts';
 import { createAnthropicProvider } from '../modules/ia/anthropic.ts';
 import {createCheckoutPix,pollCheckoutPix,dynamicEnabled} from '../modules/pagamentos/checkout-pix.ts';
+import {pointEnabled,pointConfig,createPoint,pollPoint,cancelPoint} from '../modules/pagamentos/point.ts';
 import { paymentRuntime } from '../modules/pagamentos/runtime.ts';
 import { AppError } from '../errors.ts';
 
@@ -164,4 +165,9 @@ registerRoute({
 });
 
 // Configuração pública ao operador: nunca expõe credenciais do PSP.
-registerRoute({method:'GET',path:'/api/checkout-settings',permission:'sale',handler:({db})=>({pix:paymentSettings(db).pix,pixDynamic:dynamicEnabled(db)})});
+registerRoute({method:'GET',path:'/api/checkout-settings',permission:'sale',handler:({db})=>({pix:paymentSettings(db).pix,pixDynamic:dynamicEnabled(db),point:pointEnabled(db)})});
+
+registerRoute({method:'GET',path:'/api/point/config',permission:'settings',handler:({db})=>{const c=pointConfig(db);return {enabled:c.enabled,terminal:c.terminal,hasToken:!!c.token};}});
+registerRoute({method:'POST',path:'/api/point/start',permission:'sale',handler:({db,user,body})=>createPoint(db,user!.id,body as Parameters<typeof createPoint>[2])});
+registerRoute({method:'GET',path:'/api/point/status',permission:'sale',handler:({db,user,url})=>pollPoint(db,user!.id,url.searchParams.get('id')??'')});
+registerRoute({method:'POST',path:'/api/point/cancel',permission:'cancel',handler:({db,user,body})=>cancelPoint(db,user!.id,String((body as {id?:string})?.id??''))});

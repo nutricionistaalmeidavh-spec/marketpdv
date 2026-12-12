@@ -1,4 +1,5 @@
 import { registerRoute } from '../routes.ts';
+import {discardablePoint} from '../modules/pagamentos/point.ts';
 import { AppError } from '../errors.ts';
 import { getSale, lastSaleNumber } from '../commands/sales.ts';
 
@@ -30,7 +31,7 @@ registerRoute({method:'GET',path:'/api/sales/by-command',permission:'sale',handl
   const key=url.searchParams.get('id')??'';if(!/^[a-f0-9-]{36}$/i.test(key))throw new AppError(400,'Chave inválida');
   const r=db.prepare('SELECT id FROM sales WHERE command_id=? AND operator_id=?').get(key,user!.id) as {id:string}|undefined;
   const pix=db.prepare('SELECT status,amount FROM checkout_pix WHERE id=? AND user_id=?').get(key,user!.id);
-  return {sale:r?getSale(db,{id:r.id}):null,pix:pix??null,canDiscard:!r&&(!pix||pix.status==='cancelado')};
+  return {sale:r?getSale(db,{id:r.id}):null,pix:pix??null,canDiscard:!r&&(!pix||pix.status==='cancelado')&&discardablePoint(db,key,user!.id)};
 }});
 
 import {previewReturn,exchangeQuote} from '../commands/returns.ts';

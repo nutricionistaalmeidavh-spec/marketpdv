@@ -102,9 +102,9 @@ export default function App() {
         api.get<{products:CatalogProduct[]}>('/api/products'),
         api.get<{customers:Customer[]}>('/api/customers').catch(()=>({customers:[]})),
         api.get<{promotions:PromoRule[]}>('/api/promotions'),
-        api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean}>('/api/checkout-settings')
+        api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean}>('/api/checkout-settings')
       ]);
-      setRealCatalog(p.products);setRealCustomers(c.customers.filter(x=>x.active));setPromotions(promo.promotions);setSettings(s=>({...s,pix:config.pix,pixDynamic:config.pixDynamic}));setReady(true);
+      setRealCatalog(p.products);setRealCustomers(c.customers.filter(x=>x.active));setPromotions(promo.promotions);setSettings(s=>({...s,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point}));setReady(true);
     } catch(e) {setReady(false);setToast((e as Error).message);}
   },[session.online]);
   useEffect(()=>{if(!session.online)return;void reload();const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:()=>void reload()});const t=setInterval(()=>void reload(),30000);return()=>{rt.stop();clearInterval(t);}},[reload,session.online]);
@@ -336,7 +336,7 @@ export default function App() {
         }
         return null;
       }
-      if(!settings.pixDynamic && e instanceof ApiError && e.status>=400 && e.status<500 && e.status!==409){saleCommandId.current=null;localStorage.removeItem(pendingKey);}
+      if(!settings.pixDynamic && !settings.point && e instanceof ApiError && e.status>=400 && e.status<500 && e.status!==409){saleCommandId.current=null;localStorage.removeItem(pendingKey);}
       setPendingReview(!!localStorage.getItem(pendingKey));
       setToast(e instanceof Error ? e.message : 'Não foi possível gravar a venda');
       return null;

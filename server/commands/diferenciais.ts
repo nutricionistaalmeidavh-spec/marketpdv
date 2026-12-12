@@ -12,6 +12,7 @@ import {
   type Vendedor,
 } from '../modules/comissoes/comissao.ts';
 import { normalizePixConfig } from '../modules/pagamentos/pix.ts';
+import {configurePoint,pointConfig} from '../modules/pagamentos/point.ts';
 import { resetPaymentRuntime } from '../modules/pagamentos/runtime.ts';
 
 const obj = (v: unknown): Record<string, unknown> => {
@@ -201,3 +202,5 @@ registerCommand({
 });
 
 registerCommand({action:'pagamentos.pix',permission:'settings',parse:(v)=>{try{return {pix:normalizePixConfig(obj(v).pix)};}catch(e){throw ruleError((e as Error).message);}},run:({db},d)=>{const old=paymentSettings(db);setSetting(db,'pagamentos',{...old,pix:d.pix});resetPaymentRuntime(db);return {pix:d.pix};},auditDetail:()=>({pix:true})});
+
+registerCommand({action:'point.configure',permission:'settings',parse:v=>{const d=obj(v);return {enabled:d.enabled===true,terminal:String(d.terminal??''),token:typeof d.token==='string'&&d.token?d.token:undefined};},run:({db},d)=>{const old=pointConfig(db);const next={...d,token:d.token??old.token};configurePoint(db,next);return {enabled:next.enabled,terminal:next.terminal,hasToken:!!next.token};},auditDetail:(_d,r)=>({enabled:r.enabled,terminal:r.terminal})});
