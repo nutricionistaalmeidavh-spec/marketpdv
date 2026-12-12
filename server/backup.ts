@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { checkIntegrity, getSetting, schemaVersion, openDb, type Db } from './db.ts';
 import { MIGRATIONS } from './migrations/index.ts';
 import { AppError } from './errors.ts';
+import {vaultKeyOf,backupKeyPassword} from './vault.ts';
 import {backupPassword,encryptBackup,decryptBackup} from './backup-crypto.ts';
 
 export const BACKUP_KINDS = ['manual', 'auto', 'pre-update', 'pre-restore'] as const;
@@ -29,6 +30,7 @@ export interface BackupManifest {
   sha256: string;
   schemaVersion: number;
   encrypted?: boolean;
+  protection?: 'local'|'password';
 }
 
 export interface BackupPreview {
@@ -51,7 +53,10 @@ function checkName(name: unknown): string {
 
 /** Cópia consistente do banco aberto, conferida antes de ganhar o nome final. */
 export function createBackup(db: Db, dir: string, kind: BackupKind, now = Date.now(), password?: unknown): BackupManifest {
-  const protectedBackup=password!==undefined;
+  const localKey=vaultKeyOf(db);
+  const protection=password!==undefined?'password':kind!=='manual'&&localKey?'local':undefined;
+  const protectedBackup=!!protection;
+  if(protection==='local')password=backupKeyPassword(localKey);
   if(protectedBackup)backupPassword(password);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const name = `MarketPDV-${new Date(now).toISOString().replace(/[:.]/g, '-')}-${kind}`;
@@ -81,7 +86,7 @@ export function createBackup(db: Db, dir: string, kind: BackupKind, now = Date.n
       createdAt: now,
       size: lstatSync(payload).size,
       sha256: sha256File(payload),
-      ...(protectedBackup?{encrypted:true}:{}),
+      ...(protectedBackup?{encrypted:true,protection}:{}),
       schemaVersion: version,
     };
     renameSync(payload, file);
@@ -120,14 +125,14 @@ function validatedPayload(dir:string,rawName:unknown){
  if(st.size!==manifest.size||sha256File(file)!==manifest.sha256)throw new AppError(400,'Checksum não confere: o arquivo de backup foi alterado ou está corrompido');
  return {manifest,file};
 }
-function withPayload<T>(dir:string,rawName:unknown,password:unknown,fn:(file:string,manifest:BackupManifest)=>T):T{
+function withPayload<T>(dir:string,rawName:unknown,password:unknown,fn:(file:string,manifest:BackupManifest)=>T,localKey?:Buffer):T{
  const {manifest,file}=validatedPayload(dir,rawName);
  if(!manifest.encrypted)return fn(file,manifest);
  const temp=join(dir,'.decrypt-'+randomUUID()+'.tmp');
- try{decryptBackup(file,temp,password);return fn(temp,manifest);}finally{rmSync(temp,{force:true});}
+ try{decryptBackup(file,temp,manifest.protection==='local'?backupKeyPassword(localKey):password);return fn(temp,manifest);}finally{rmSync(temp,{force:true});}
 }
-export function inspectBackup(dir:string,rawName:unknown,password?:unknown):BackupPreview{
- return withPayload(dir,rawName,password,inspectPayload);
+export function inspectBackup(dir:string,rawName:unknown,password?:unknown,localKey?:Buffer):BackupPreview{
+ return withPayload(dir,rawName,password,inspectPayload,localKey);
 }
 function inspectPayload(file:string,manifest:BackupManifest):BackupPreview{
   const db = new DatabaseSync(file, { readOnly: true });
@@ -169,21 +174,22 @@ export function restoreBackup(opts: { db: Db; dbPath: string; dir: string; name:
   previous: BackupManifest;
   preview: BackupPreview;
 } {
-  const preview = inspectBackup(opts.dir, opts.name,opts.password);
+  const localKey=vaultKeyOf(opts.db);
+  const preview = inspectBackup(opts.dir, opts.name,opts.password,localKey);
   const previous = createBackup(opts.db, opts.dir, 'pre-restore', opts.now);
   const tmp = opts.dbPath + '.' + randomUUID() + '.restore';
-  try{withPayload(opts.dir,opts.name,opts.password,(source)=>copyFileSync(source,tmp));chmodSync(tmp,0o600);}catch(e){rmSync(tmp,{force:true});throw e;}
+  try{withPayload(opts.dir,opts.name,opts.password,(source)=>copyFileSync(source,tmp),localKey);chmodSync(tmp,0o600);}catch(e){rmSync(tmp,{force:true});throw e;}
   opts.db.close();
   try {
     for (const ext of ['-wal', '-shm']) rmSync(opts.dbPath + ext, { force: true });
     renameSync(tmp, opts.dbPath);
-    const db = openDb(opts.dbPath);
+    const db = openDb(opts.dbPath,{vaultKey:localKey});
     try{db.exec('DELETE FROM sessions');return { db, previous, preview };}catch(e){db.close();throw e;}
   } catch (e) {
     rmSync(tmp, { force: true });
     // Algo deu errado depois de fechar: volta a base anterior a partir da cópia pre-restore.
     for(const ext of ['-wal','-shm'])rmSync(opts.dbPath+ext,{force:true});
-    copyFileSync(join(opts.dir, previous.name + '.sqlite'), opts.dbPath);
+    withPayload(opts.dir,previous.name,undefined,source=>copyFileSync(source,opts.dbPath),localKey);
     throw e;
   }
 }
@@ -217,9 +223,9 @@ export function backupBeforeMigrate(dir: string) {
 }
 
 /** Recuperação offline: gera candidato novo, nunca sobrescreve o banco danificado. */
-export function recoverToNewDatabase(opts:{dir:string;name:unknown;destination:string;password?:unknown}):BackupPreview{
+export function recoverToNewDatabase(opts:{dir:string;name:unknown;destination:string;password?:unknown;vaultKey?:Buffer}):BackupPreview{
  if(['','-wal','-shm'].some(ext=>existsSync(opts.destination+ext)))throw new AppError(409,'Destino já existe; escolha um novo arquivo');
- const preview=inspectBackup(opts.dir,opts.name,opts.password);
+ const preview=inspectBackup(opts.dir,opts.name,opts.password,opts.vaultKey);
  let created=false;
- try{withPayload(opts.dir,opts.name,opts.password,source=>{const fd=openSync(opts.destination,'wx',0o600);created=true;closeSync(fd);copyFileSync(source,opts.destination);});const db=openDb(opts.destination);try{db.exec('DELETE FROM sessions');checkIntegrity(db);}finally{db.close();}return preview;}catch(e){if(created)for(const ext of ['','-wal','-shm'])rmSync(opts.destination+ext,{force:true});throw e;}
+ try{withPayload(opts.dir,opts.name,opts.password,source=>{const fd=openSync(opts.destination,'wx',0o600);created=true;closeSync(fd);copyFileSync(source,opts.destination);},opts.vaultKey);const db=openDb(opts.destination,{vaultKey:opts.vaultKey});try{db.exec('DELETE FROM sessions');checkIntegrity(db);}finally{db.close();}return preview;}catch(e){if(created)for(const ext of ['','-wal','-shm'])rmSync(opts.destination+ext,{force:true});throw e;}
 }
