@@ -102,7 +102,7 @@ export default function App() {
   const reloadBusy=useRef(false),dirty=useRef(new Set<string>()),refreshFailed=useRef(false);
   const reload = useCallback(async(topics:Topic[]|'tudo'='tudo')=>{
     if(!session.online)return;
-    const all=topics==='tudo';
+    const all=topics==='tudo'||refreshFailed.current;
     if(all||topics.includes('produtos'))dirty.current.add('products');
     if(all||topics.includes('precos')){dirty.current.add('products');dirty.current.add('promotions');}
     if(all||topics.includes('clientes'))dirty.current.add('customers');
@@ -112,12 +112,13 @@ export default function App() {
     try{
       while(dirty.current.size){
         const batch=new Set(dirty.current);dirty.current.clear();
-        await Promise.all([
+        const results=await Promise.allSettled([
           batch.has('products')&&api.get<{products:CatalogProduct[]}>('/api/products').then(p=>setRealCatalog(old=>reconcileCatalog(old,p.products))),
           batch.has('customers')&&api.get<{customers:Customer[]}>('/api/customers').then(c=>setRealCustomers(old=>sameData(old,c.customers.filter(x=>x.active)))).catch(e=>{if(e instanceof ApiError&&e.status===403)setRealCustomers(old=>old.length?[]:old);else throw e;}),
           batch.has('promotions')&&api.get<{promotions:PromoRule[]}>('/api/promotions').then(p=>setPromotions(old=>sameData(old,p.promotions))),
           batch.has('settings')&&api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean}>('/api/checkout-settings').then(config=>setSettings(old=>sameData(old,{...old,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point})))
         ]);
+        const failure=results.find(r=>r.status==='rejected');if(failure?.status==='rejected')throw failure.reason;
       }
       refreshFailed.current=false;setReady(true);
     }catch(e){refreshFailed.current=true;setReady(false);dirty.current.clear();setToast((e as Error).message);}

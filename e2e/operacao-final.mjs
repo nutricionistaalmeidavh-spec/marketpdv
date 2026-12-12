@@ -15,12 +15,12 @@ try{
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  // Observa commits reais do componente raiz do caixa, sem instrumentar a produção.
  await page.addInitScript(()=>{
-   window.cashRenderCommits=0;window.catalogCommits=0;window.cartRowCommits=0;
+   window.cashRenderCommits=0;window.catalogCommits=0;window.cartRowCommits={};
    const hook={supportsFiber:true,renderers:new Map(),inject(renderer){this.renderers.set(1,renderer);return 1;},onCommitFiberUnmount(){},onCommitFiberRoot(_id,root){
      const visit=f=>{if(!f)return null;if(f.type==='div'&&f.memoizedProps?.className==='app')return f;return visit(f.child)||visit(f.sibling);};
      const app=visit(root.current);
      if(app?.return?.flags&1)window.cashRenderCommits++;
-     const count=f=>{if(!f)return;const name=f.type?.name??f.type?.type?.name;if((f.flags&1)&&name==='CashCatalog')window.catalogCommits++;if((f.flags&1)&&name==='CartRow')window.cartRowCommits++;count(f.child);count(f.sibling);};count(root.current);
+     const count=f=>{if(!f)return;const p=f.memoizedProps;if((f.flags&1)&&p?.categories&&p?.addProduct&&p?.scan)window.catalogCommits++;if((f.flags&1)&&p?.l?.productId&&p?.p?.id&&p?.onQty){const id=p.l.productId;window.cartRowCommits[id]=(window.cartRowCommits[id]??0)+1;}count(f.child);count(f.sibling);};count(root.current);
    }};
    window.__REACT_DEVTOOLS_GLOBAL_HOOK__=hook;
  });
@@ -31,6 +31,7 @@ try{
  await post('/api/auth/setup',{name:'Operador E2E',username:'admin',password:'senha-forte-123'});
  await cmd('product.save',{id:'arroz',code:'100',eans:['4006381333931'],name:'Arroz Teste',detail:'1 kg',category:'mercearia',price:1000,cost:500,unit:'un',minStock:1000,active:true});
  await cmd('stock.receive',{sku:'arroz',qty:10000,unitCost:500});
+ await cmd('product.save',{id:'feijao',code:'101',eans:[],name:'Feijão Teste',detail:'',category:'mercearia',price:500,cost:200,unit:'un',minStock:0,active:true});
  await cmd('cash.open',{opening:10000});
  await page.goto(base+'/');await page.locator('#ean').waitFor();await page.getByText('Arroz Teste',{exact:true}).first().waitFor();
  await page.waitForTimeout(350);
@@ -43,7 +44,14 @@ try{
  await page.evaluate(()=>{window.cashRenderCommits=0;});
  await page.clock.runFor(15000);
  assert.equal(await page.evaluate(()=>window.cashRenderCommits),0,'relógio sem mudança de promoções não deve renderizar o caixa inteiro');
- console.log('P12_RENDER '+JSON.stringify({typingCommits,clockCommits:await page.evaluate(()=>window.cashRenderCommits)}));
+ const clockCommits=await page.evaluate(()=>window.cashRenderCommits);
+ await page.getByRole('button',{name:'Adicionar Arroz Teste'}).click();await page.getByRole('button',{name:'Adicionar Feijão Teste'}).click();await page.locator('.item').nth(1).waitFor();
+ assert.ok(await page.evaluate(()=>window.cartRowCommits.arroz>0&&window.cartRowCommits.feijao>0&&window.catalogCommits>0),'instrumentação precisa identificar linhas e catálogo');
+ await page.evaluate(()=>{window.catalogCommits=0;window.cartRowCommits={};});
+ await page.getByRole('button',{name:'Aumentar Arroz Teste'}).click();await page.waitForTimeout(100);
+ const isolated=await page.evaluate(()=>({catalog:window.catalogCommits,rows:window.cartRowCommits}));assert.equal(isolated.catalog,0);assert.equal(isolated.rows.arroz,1);assert.equal(isolated.rows.feijao??0,0);
+ await page.getByRole('button',{name:'Remover Arroz Teste'}).click();await page.getByRole('button',{name:'Remover Feijão Teste'}).click();
+ console.log('P12_RENDER '+JSON.stringify({typingCommits,clockCommits,...isolated}));
 
  await page.getByRole('button',{name:'Favoritar Arroz Teste'}).click();await page.getByRole('button',{name:'Favoritos',exact:true}).click();await page.getByRole('button',{name:'Adicionar Arroz Teste'}).click();await page.getByRole('button',{name:'Desfazer último item'}).click();assert.match(await page.getByTestId('total').textContent(),/0,00/);
  await page.getByRole('button',{name:'Favoritos',exact:true}).click();
