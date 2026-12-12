@@ -28,6 +28,7 @@ import { METHOD_LABEL } from './features/cash/shift.ts';
 import { CashMoveDialog, CloseShiftDialog, OpenShiftDialog, useShift } from './features/cash/CashDialogs.tsx';
 
 import type { CatalogProduct } from './features/catalog/products.ts';
+import {reconcileCatalog,projectCatalog} from './features/catalog/stable.ts';
 import { resolveScan } from './features/catalog/products.ts';
 import type { Customer } from './features/customers/customers.ts';
 import {promotionDiscounts, type PromoRule } from './features/promotions/promotions.ts';
@@ -112,7 +113,7 @@ export default function App() {
       while(dirty.current.size){
         const batch=new Set(dirty.current);dirty.current.clear();
         await Promise.all([
-          batch.has('products')&&api.get<{products:CatalogProduct[]}>('/api/products').then(p=>setRealCatalog(old=>sameData(old,p.products))),
+          batch.has('products')&&api.get<{products:CatalogProduct[]}>('/api/products').then(p=>setRealCatalog(old=>reconcileCatalog(old,p.products))),
           batch.has('customers')&&api.get<{customers:Customer[]}>('/api/customers').then(c=>setRealCustomers(old=>sameData(old,c.customers.filter(x=>x.active)))).catch(e=>{if(e instanceof ApiError&&e.status===403)setRealCustomers(old=>old.length?[]:old);else throw e;}),
           batch.has('promotions')&&api.get<{promotions:PromoRule[]}>('/api/promotions').then(p=>setPromotions(old=>sameData(old,p.promotions))),
           batch.has('settings')&&api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean}>('/api/checkout-settings').then(config=>setSettings(old=>sameData(old,{...old,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point})))
@@ -130,7 +131,7 @@ export default function App() {
     const t=setInterval(()=>{if(refreshFailed.current||rt.status!=='online'||++ticks%4===0)void reload();},30000);
     return()=>{clearTimeout(firstLoad);rt.stop();clearInterval(t);};
   },[reload,session.online]);
-  const PRODUCTS = useMemo<Product[]>(()=>session.online?realCatalog.filter(p=>p.active).map((p,i)=>({id:p.id,ean:p.eans[0]??'',eans:p.eans,code:p.code,name:p.name,detail:p.detail,category:p.category,price:p.price,unit:p.unit,salesRank:i})):DEMO_PRODUCTS,[session.online,realCatalog]);
+  const PRODUCTS = useMemo<Product[]>(()=>session.online?projectCatalog(realCatalog):DEMO_PRODUCTS,[session.online,realCatalog]);
   const CATALOG_BY_ID = useMemo(()=>new Map(PRODUCTS.map(p=>[p.id,p])),[PRODUCTS]);
   const CATEGORIES = useMemo(()=>session.online?[...new Set(PRODUCTS.map(p=>p.category))].sort().map(id=>({id,label:DEMO_CATEGORIES.find(c=>c.id===id)?.label??id})):DEMO_CATEGORIES,[session.online,PRODUCTS]);
   // Um commandId por venda em pagamento: repetir após falha de rede não duplica a venda.

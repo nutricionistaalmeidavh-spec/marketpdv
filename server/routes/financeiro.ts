@@ -1,7 +1,7 @@
 // Leituras do financeiro, relatórios e licença (P2). Escritas são comandos (server/commands/financeiro.ts).
 import { registerRoute } from '../routes.ts';
 import { AppError, check } from '../errors.ts';
-import { loadFinance } from '../modules/financeiro/repo.ts';
+import { loadFinance,loadFinanceAccounts } from '../modules/financeiro/repo.ts';
 import { loadSales } from '../modules/relatorios/vendas.ts';
 import { toPdf, toXlsx } from '../modules/relatorios/exportar.ts';
 import { getLicense } from '../modules/licenca/instancia.ts';
@@ -43,7 +43,7 @@ registerRoute({
   permission: 'reports',
   handler: ({ db, url }) => {
     const p = periodOf(url);
-    return buildDre({ sales: loadSales(db, ...windowOf(p)), accounts: loadFinance(db).accounts, period: p });
+    return buildDre({ sales: loadSales(db, ...windowOf(p)), accounts: loadFinanceAccounts(db), period: p });
   },
 });
 
@@ -62,7 +62,7 @@ registerRoute({
       throw new AppError(400, (e as Error).message);
     }
     const sales = loadSales(db, ...windowOf(p));
-    const ds = buildDatasets(salesReport(sales, p), buildDre({ sales, accounts: loadFinance(db).accounts, period: p }), sections);
+    const ds = buildDatasets(salesReport(sales, p), buildDre({ sales, accounts: loadFinanceAccounts(db), period: p }), sections);
     const meta = { store: getSetting(db, 'store.name', 'MarketPDV'), title: 'Relatório gerencial', generatedAt: new Date(), generatedBy: user?.name ?? '' };
     const body = format === 'pdf' ? await toPdf(ds, meta) : await toXlsx(ds, meta);
     res.writeHead(200, {

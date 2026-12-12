@@ -114,7 +114,7 @@ export default function GestaoApp() {
       try {
         if (online) {
           result = await command<any>(remote.action, remote.data);
-          await reloadFinance();
+          try{await reloadFinance();}catch{setToast({msg:'Operação gravada. Não foi possível atualizar o financeiro; recarregue a tela.',error:true});return result??true;}
         } else {
           const draft = structuredClone(stateRef.current);
           result = local(draft);
