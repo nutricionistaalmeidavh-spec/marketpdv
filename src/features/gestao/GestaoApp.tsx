@@ -2,7 +2,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './gestao.css';
 import { ArrowLeft, BadgeCheck, ChartNoAxesColumn, FileText, HelpCircle, Landmark, LayoutDashboard, ShoppingBasket, Wallet } from 'lucide-react';
-import { api, command } from '../../api/client.ts';
+import { api, command, isLanCash,lanToken } from '../../api/client.ts';
+import {connectRealtime} from '../rede/realtime-client.ts';
+import {invalidateReads} from '../../api/read-cache.ts';
 import { useSession } from '../../auth/AuthGate.tsx';
 import { buildDre } from '../financeiro/dre.ts';
 import type { BankState } from '../financeiro/ofx.ts';
@@ -52,7 +54,8 @@ function tabFromHash(): Tab {
 export default function GestaoApp() {
   const session = useSession();
   const online = session.online;
-  const perms = new Set(session.user?.effectivePermissions ?? []);
+  const perms=useMemo(()=>new Set(session.user?.effectivePermissions??[]),[session.user]);
+  useEffect(()=>{if(!online)return;const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:invalidateReads});return()=>rt.stop();},[online]);
   const today = useMemo(getToday, []);
   const [tab, setTab] = useState<Tab>(tabFromHash);
   const [state, setState] = useState<BankState>(loadFinance);
@@ -82,11 +85,11 @@ export default function GestaoApp() {
   const reloadFinance = useCallback(async () => {
     const s = await api.get<BankState>('/api/financeiro');
     stateRef.current = s;
-    setState(s);
+    setState(old=>JSON.stringify(old)===JSON.stringify(s)?old:s);
   }, []);
   useEffect(() => {
     if (online && perms.has('finance')) reloadFinance().catch((e) => setToast({ msg: e.message, error: true }));
-  }, [online]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [online,perms,reloadFinance]);
   useEffect(() => {
     if (!online || !perms.has('reports')) return;
     const from = previousPeriod(period).from;
@@ -96,7 +99,7 @@ export default function GestaoApp() {
       .then((r) => {if(current)setSales(r.sales);})
       .catch((e) => {if(current)setToast({ msg: e.message, error: true });});
     return()=>{current=false};
-  }, [online, period]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [online, period,perms]);
 
   const go = useCallback((t: string) => {
     location.hash = '#/gestao/' + t;

@@ -15,7 +15,8 @@ import type { CategoryId, PaymentMethod, Sale, Product } from './domain/types.ts
 import { CategoryIcon, ProductArt } from './components/ProductArt.tsx';
 import { Modal } from './components/Modal.tsx';
 import { useSession } from './auth/AuthGate.tsx';
-import {connectRealtime} from './features/rede/realtime-client.ts';
+import {invalidateReads} from './api/read-cache.ts';
+import {connectRealtime,type Topic} from './features/rede/realtime-client.ts';
 import { api, ApiError, command, newCommandId,isLanCash,lanToken } from './api/client.ts';
 import {undoLast,type AddEvent} from './features/sales/quick.ts';
 import {CashCatalog} from './features/sales/CashCatalog.tsx';
@@ -99,23 +100,38 @@ export default function App() {
   const [promotions,setPromotions]=useState<PromoRule[]>([]);
   const [ready,setReady]=useState(!session.online);
   const [settings,setSettings]=useState<PaymentSettings>(()=>session.online?{...loadPaymentSettings(),pix:null,applyFees:false}:loadPaymentSettings());
-  const reloadBusy=useRef(false),reloadAgain=useRef(false);
-  const reload = useCallback(async()=>{
+  const reloadBusy=useRef(false),dirty=useRef(new Set<string>());
+  const reload = useCallback(async(topics:Topic[]|'tudo'='tudo')=>{
     if(!session.online)return;
-    if(reloadBusy.current){reloadAgain.current=true;return;}
+    const all=topics==='tudo';
+    if(all||topics.includes('produtos'))dirty.current.add('products');
+    if(all||topics.includes('precos')){dirty.current.add('products');dirty.current.add('promotions');}
+    if(all||topics.includes('clientes'))dirty.current.add('customers');
+    if(all||topics.includes('configuracoes'))dirty.current.add('settings');
+    if(reloadBusy.current||!dirty.current.size)return;
     reloadBusy.current=true;
-    try {
-      const [p,c,promo,config]=await Promise.all([
-        api.get<{products:CatalogProduct[]}>('/api/products'),
-        api.get<{customers:Customer[]}>('/api/customers').catch(()=>({customers:[]})),
-        api.get<{promotions:PromoRule[]}>('/api/promotions'),
-        api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean}>('/api/checkout-settings')
-      ]);
-      setRealCatalog(old=>sameData(old,p.products));setRealCustomers(old=>sameData(old,c.customers.filter(x=>x.active)));setPromotions(old=>sameData(old,promo.promotions));setSettings(s=>sameData(s,{...s,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point}));setReady(true);
-    } catch(e) {setReady(false);setToast((e as Error).message);}
-    finally{reloadBusy.current=false;if(reloadAgain.current){reloadAgain.current=false;void reload();}}
+    try{
+      while(dirty.current.size){
+        const batch=new Set(dirty.current);dirty.current.clear();
+        await Promise.all([
+          batch.has('products')&&api.get<{products:CatalogProduct[]}>('/api/products').then(p=>setRealCatalog(old=>sameData(old,p.products))),
+          batch.has('customers')&&api.get<{customers:Customer[]}>('/api/customers').then(c=>setRealCustomers(old=>sameData(old,c.customers.filter(x=>x.active)))).catch(e=>{if(e instanceof ApiError&&e.status===403)setRealCustomers(old=>old.length?[]:old);else throw e;}),
+          batch.has('promotions')&&api.get<{promotions:PromoRule[]}>('/api/promotions').then(p=>setPromotions(old=>sameData(old,p.promotions))),
+          batch.has('settings')&&api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean}>('/api/checkout-settings').then(config=>setSettings(old=>sameData(old,{...old,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point})))
+        ]);
+      }
+      setReady(true);
+    }catch(e){setReady(false);dirty.current.clear();setToast((e as Error).message);}
+    finally{reloadBusy.current=false;}
   },[session.online]);
-  useEffect(()=>{if(!session.online)return;void reload();const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:topics=>{if(topics==='tudo'||topics.some(t=>t==='produtos'||t==='precos'))void reload()}});const t=setInterval(()=>void reload(),30000);return()=>{rt.stop();clearInterval(t);}},[reload,session.online]);
+  useEffect(()=>{
+    if(!session.online)return;
+    void reload();
+    const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:topics=>{invalidateReads(topics);void reload(topics)}});
+    let ticks=0;
+    const t=setInterval(()=>{if(rt.status!=='online'||++ticks%4===0)void reload();},30000);
+    return()=>{rt.stop();clearInterval(t);};
+  },[reload,session.online]);
   const PRODUCTS = useMemo<Product[]>(()=>session.online?realCatalog.filter(p=>p.active).map((p,i)=>({id:p.id,ean:p.eans[0]??'',eans:p.eans,code:p.code,name:p.name,detail:p.detail,category:p.category,price:p.price,unit:p.unit,salesRank:i})):DEMO_PRODUCTS,[session.online,realCatalog]);
   const CATALOG_BY_ID = useMemo(()=>new Map(PRODUCTS.map(p=>[p.id,p])),[PRODUCTS]);
   const CATEGORIES = useMemo(()=>session.online?[...new Set(PRODUCTS.map(p=>p.category))].sort().map(id=>({id,label:DEMO_CATEGORIES.find(c=>c.id===id)?.label??id})):DEMO_CATEGORIES,[session.online,PRODUCTS]);
@@ -126,10 +142,10 @@ export default function App() {
   const [recovering,setRecovering]=useState(false);
   const [pendingReview,setPendingReview]=useState(false);
   const { sale, suspended, lastReceipt } = state;
-  const customers = session.online?['Consumidor final',...realCustomers.map(c=>c.name)]:state.customers;
+  const customers=useMemo(()=>session.online?['Consumidor final',...realCustomers.map(c=>c.name)]:state.customers,[session.online,realCustomers,state.customers]);
 
   const [history,setHistory]=useState<AddEvent[]>([]);
-  useEffect(()=>setHistory([]),[sale.number]);
+  useEffect(()=>setHistory(h=>h.length?[]:h),[sale.number]);
   const [method, setMethod] = useState<PaymentMethod>('dinheiro');
   const [modal, setModal] = useState<ModalKind>(null);
   const [weigh,setWeigh]=useState<Product|null>(null);
@@ -174,7 +190,8 @@ export default function App() {
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    localStorage.setItem(storageKey, JSON.stringify(state));
+    const serialized=JSON.stringify(state);
+    if(localStorage.getItem(storageKey)!==serialized)localStorage.setItem(storageKey,serialized);
   }, [state, storageKey]);
 
   useEffect(() => {
