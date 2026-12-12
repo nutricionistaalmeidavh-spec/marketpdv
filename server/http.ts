@@ -305,8 +305,9 @@ export function createLocalServer(opts: LocalServerOptions): Server {
       method: 'POST',
       path: '/api/backups',
       permission: 'backup',
-      handler: ({ user }) => {
-        const m = createBackup(db, dir, 'manual', now());
+      handler: ({ user,body }) => {
+        const password=body&&typeof body==='object'&&'password' in body?body.password:undefined;
+        const m = createBackup(db, dir, 'manual', now(),password);
         audit(db, { action: 'backup.create', userId: user!.id, userName: user!.name, entity: m.name, at: now() });
         return { backup: m };
       },
@@ -316,7 +317,7 @@ export function createLocalServer(opts: LocalServerOptions): Server {
       method: 'POST',
       path: '/api/backups/preview',
       permission: 'backup',
-      handler: ({ body }) => ({ preview: inspectBackup(dir, field(body, 'name')) }),
+      handler: ({ body }) => ({ preview: inspectBackup(dir, field(body, 'name'),body&&typeof body==='object'&&'password' in body?body.password:undefined) }),
     });
 
     add({
@@ -332,7 +333,7 @@ export function createLocalServer(opts: LocalServerOptions): Server {
         const who = ctx.user!;
         let out: ReturnType<typeof restoreBackup>;
         try {
-          out = restoreBackup({ db, dbPath, dir, name: field(ctx.body, 'name'), now: now() });
+          out = restoreBackup({ db, dbPath, dir, name: field(ctx.body, 'name'), now: now(),password:ctx.body&&typeof ctx.body==='object'&&'password' in ctx.body?ctx.body.password:undefined });
         } catch (e) {
           if (!db.isOpen) opts.onDbReplaced?.((db = openDb(dbPath)));
           throw e;

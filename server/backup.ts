@@ -12,6 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { checkIntegrity, getSetting, schemaVersion, openDb, type Db } from './db.ts';
 import { MIGRATIONS } from './migrations/index.ts';
 import { AppError } from './errors.ts';
+import {backupPassword,encryptBackup,decryptBackup} from './backup-crypto.ts';
 
 export const BACKUP_KINDS = ['manual', 'auto', 'pre-update', 'pre-restore'] as const;
 export type BackupKind = (typeof BACKUP_KINDS)[number];
@@ -27,6 +28,7 @@ export interface BackupManifest {
   size: number;
   sha256: string;
   schemaVersion: number;
+  encrypted?: boolean;
 }
 
 export interface BackupPreview {
@@ -48,12 +50,15 @@ function checkName(name: unknown): string {
 }
 
 /** Cópia consistente do banco aberto, conferida antes de ganhar o nome final. */
-export function createBackup(db: Db, dir: string, kind: BackupKind, now = Date.now()): BackupManifest {
+export function createBackup(db: Db, dir: string, kind: BackupKind, now = Date.now(), password?: unknown): BackupManifest {
+  const protectedBackup=password!==undefined;
+  if(protectedBackup)backupPassword(password);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const name = `MarketPDV-${new Date(now).toISOString().replace(/[:.]/g, '-')}-${kind}`;
-  const file = join(dir, name + '.sqlite');
-  if (existsSync(file)) throw new AppError(409, 'Já existe um backup com este horário; tente de novo');
+  const file = join(dir, name + (protectedBackup?'.sqlite.enc':'.sqlite'));
+  if (existsSync(join(dir,name+'.sqlite'))||existsSync(join(dir,name+'.sqlite.enc'))||existsSync(join(dir,name+'.json'))) throw new AppError(409, 'Já existe um backup com este horário; tente de novo');
   const tmp = file + '.' + randomUUID() + '.tmp';
+  const encryptedTmp=tmp+'.enc';
   try {
     checkIntegrity(db);
     db.prepare('VACUUM INTO ?').run(tmp);
@@ -66,21 +71,25 @@ export function createBackup(db: Db, dir: string, kind: BackupKind, now = Date.n
       copy.close();
     }
     chmodSync(tmp, 0o600);
+    if(protectedBackup)encryptBackup(tmp,encryptedTmp,password);
+    const payload=protectedBackup?encryptedTmp:tmp;
     const manifest: BackupManifest = {
       format: 'MARKETPDV_BACKUP',
       version: 1,
       name,
       kind,
       createdAt: now,
-      size: lstatSync(tmp).size,
-      sha256: sha256File(tmp),
+      size: lstatSync(payload).size,
+      sha256: sha256File(payload),
+      ...(protectedBackup?{encrypted:true}:{}),
       schemaVersion: version,
     };
-    renameSync(tmp, file);
+    renameSync(payload, file);
     writeFileSync(join(dir, name + '.json'), JSON.stringify(manifest, null, 2), { mode: 0o600 });
     return manifest;
   } finally {
     rmSync(tmp, { force: true });
+    rmSync(encryptedTmp,{force:true});
   }
 }
 
@@ -100,15 +109,27 @@ export function listBackups(dir: string): BackupManifest[] {
 }
 
 /** Confere checksum, integridade e versão, e mostra o que o backup contém. Não altera nada. */
-export function inspectBackup(dir: string, rawName: unknown): BackupPreview {
-  const name = checkName(rawName);
-  const file = join(dir, name + '.sqlite');
-  const manifest = listBackups(dir).find((m) => m.name === name);
-  if (!manifest || !existsSync(file)) throw new AppError(404, 'Backup não encontrado');
-  const st = lstatSync(file);
-  if (!st.isFile() || st.size > BACKUP_LIMIT) throw new AppError(400, 'Arquivo de backup inválido');
-  if (st.size !== manifest.size || sha256File(file) !== manifest.sha256)
-    throw new AppError(400, 'Checksum não confere: o arquivo de backup foi alterado ou está corrompido');
+function validatedPayload(dir:string,rawName:unknown){
+ const name=checkName(rawName);
+ const manifest=listBackups(dir).find(m=>m.name===name);
+ if(!manifest)throw new AppError(404,'Backup não encontrado');
+ const file=join(dir,name+(manifest.encrypted?'.sqlite.enc':'.sqlite'));
+ if(!existsSync(file))throw new AppError(404,'Backup não encontrado');
+ const st=lstatSync(file);
+ if(!st.isFile()||st.size>BACKUP_LIMIT+52)throw new AppError(400,'Arquivo de backup inválido');
+ if(st.size!==manifest.size||sha256File(file)!==manifest.sha256)throw new AppError(400,'Checksum não confere: o arquivo de backup foi alterado ou está corrompido');
+ return {manifest,file};
+}
+function withPayload<T>(dir:string,rawName:unknown,password:unknown,fn:(file:string,manifest:BackupManifest)=>T):T{
+ const {manifest,file}=validatedPayload(dir,rawName);
+ if(!manifest.encrypted)return fn(file,manifest);
+ const temp=join(dir,'.decrypt-'+randomUUID()+'.tmp');
+ try{decryptBackup(file,temp,password);return fn(temp,manifest);}finally{rmSync(temp,{force:true});}
+}
+export function inspectBackup(dir:string,rawName:unknown,password?:unknown):BackupPreview{
+ return withPayload(dir,rawName,password,inspectPayload);
+}
+function inspectPayload(file:string,manifest:BackupManifest):BackupPreview{
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON');
@@ -143,17 +164,15 @@ export function inspectBackup(dir: string, rawName: unknown): BackupPreview {
  * troca o arquivo e reabre (aplicando migrations se o backup for de versão anterior).
  * Devolve o banco novo; o chamador passa a usá-lo no lugar do antigo.
  */
-export function restoreBackup(opts: { db: Db; dbPath: string; dir: string; name: unknown; now?: number }): {
+export function restoreBackup(opts: { db: Db; dbPath: string; dir: string; name: unknown; now?: number; password?:unknown }): {
   db: Db;
   previous: BackupManifest;
   preview: BackupPreview;
 } {
-  const preview = inspectBackup(opts.dir, opts.name);
+  const preview = inspectBackup(opts.dir, opts.name,opts.password);
   const previous = createBackup(opts.db, opts.dir, 'pre-restore', opts.now);
-  const source = join(opts.dir, preview.manifest.name + '.sqlite');
   const tmp = opts.dbPath + '.' + randomUUID() + '.restore';
-  copyFileSync(source, tmp);
-  chmodSync(tmp, 0o600);
+  try{withPayload(opts.dir,opts.name,opts.password,(source)=>copyFileSync(source,tmp));chmodSync(tmp,0o600);}catch(e){rmSync(tmp,{force:true});throw e;}
   opts.db.close();
   try {
     for (const ext of ['-wal', '-shm']) rmSync(opts.dbPath + ext, { force: true });
@@ -183,7 +202,7 @@ export function autoBackup(db: Db, dir: string, now = Date.now()): { created: Ba
   const keep = retentionOf(db);
   const removed: string[] = [];
   for (const m of listBackups(dir).filter((x) => x.kind === 'auto').slice(keep)) {
-    rmSync(join(dir, m.name + '.sqlite'), { force: true });
+    rmSync(join(dir, m.name + (m.encrypted?'.sqlite.enc':'.sqlite')), { force: true });
     rmSync(join(dir, m.name + '.json'), { force: true });
     removed.push(m.name);
   }
@@ -195,4 +214,12 @@ export function backupBeforeMigrate(dir: string) {
   return (db: Db) => {
     createBackup(db, dir, 'pre-update');
   };
+}
+
+/** Recuperação offline: gera candidato novo, nunca sobrescreve o banco danificado. */
+export function recoverToNewDatabase(opts:{dir:string;name:unknown;destination:string;password?:unknown}):BackupPreview{
+ if(['','-wal','-shm'].some(ext=>existsSync(opts.destination+ext)))throw new AppError(409,'Destino já existe; escolha um novo arquivo');
+ const preview=inspectBackup(opts.dir,opts.name,opts.password);
+ let created=false;
+ try{withPayload(opts.dir,opts.name,opts.password,source=>{const fd=openSync(opts.destination,'wx',0o600);created=true;closeSync(fd);copyFileSync(source,opts.destination);});const db=openDb(opts.destination);try{db.exec('DELETE FROM sessions');checkIntegrity(db);}finally{db.close();}return preview;}catch(e){if(created)for(const ext of ['','-wal','-shm'])rmSync(opts.destination+ext,{force:true});throw e;}
 }
