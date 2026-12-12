@@ -93,6 +93,7 @@ export function executeCommand(
   const commandId = input.commandId.toLowerCase();
   const def = registry.get(input.action);
   if (!def) throw new AppError(400, 'Ação desconhecida: ' + input.action);
+  if (!can(user, def.permission)) throw new AppError(403, 'Seu perfil não permite esta operação');
   const { data: raw, approval } = splitApproval(input.data);
   const hash = requestHash(def.action, raw);
 
@@ -108,7 +109,6 @@ export function executeCommand(
     return { result: stored, replayed: true };
   }
 
-  if (!can(user, def.permission)) throw new AppError(403, 'Seu perfil não permite esta operação');
   const data = def.parse(raw);
 
   const outer=db.isTransaction;

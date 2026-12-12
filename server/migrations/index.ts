@@ -16,10 +16,11 @@ import returns from './0420_returns.ts';
 import pix from './0430_pix.ts';
 import exchanges from './0440_exchanges.ts';
 import point from './0450_point.ts';
+import stockBalance from './0460_stock_balance.ts';
 export interface Migration {
   version: number;
   name: string;
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix, exchanges, point];
+export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix, exchanges, point, stockBalance];

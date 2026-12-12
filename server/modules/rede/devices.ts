@@ -84,8 +84,9 @@ export function createDeviceStore(db: DatabaseSync, now: () => number = Date.now
       const h = hashToken(token);
       const r = byHash.get(h) as Row | undefined;
       if (!r || !timingSafeEqual(Buffer.from(r.token_hash, 'hex'), Buffer.from(h, 'hex'))) return null;
-      touch.run(now(), r.id);
-      return toDevice({ ...r, last_seen_at: now() });
+      const at=now();
+      if(r.last_seen_at==null||at-r.last_seen_at>=60000){touch.run(at,r.id);return toDevice({...r,last_seen_at:at});}
+      return toDevice(r);
     },
     /** Revogação é imediata: a próxima checagem do WebSocket derruba a conexão. */
     revoke(id: string, by: string): boolean {

@@ -104,7 +104,7 @@ export function applySaleEffects(ctx: Pick<CommandContext, 'db' | 'user' | 'now'
     }
     const known = new Set(repo.loadCatalog(ctx.db).map((p) => p.id));
     const lines = s.items.filter((i) => known.has(i.productId)).map((i) => ({ sku: i.productId, qty: i.qty }));
-    const stock = repo.loadStock(ctx.db, [...new Set(lines.map((l) => l.sku))]);
+    const stock = repo.loadStockSnapshot(ctx.db, [...new Set(lines.map((l) => l.sku))]);
     const r = issueSale(stock, s.saleId, lines, localDate(ctx.now), ctx.now);
     repo.saveStock(ctx.db, stock, r.book, ctx.user.id);
     return { shortages: r.shortages };
