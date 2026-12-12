@@ -128,7 +128,11 @@ registerCommand({
     };
   },
   run: ({ db, user, now, commandId }, d) => {
-    openSession(db, d.sessionId);
+    const session = openSession(db, d.sessionId);
+    const product = port('products')(db).find(p=>p.id===d.productId&&p.active!==false);
+    check(product,'Produto inexistente ou inativo');
+    check(!session.category||(product as {category?:string}).category===session.category,'Produto fora da categoria do inventário');
+    check(product.unit!=='un'||d.qtyMilli%1000===0,'Quantidade fracionária inválida para unidade');
     try {
       validateCount({ id: commandId, productId: d.productId, qtyMilli: d.qtyMilli, mode: d.mode, countedAt: now });
     } catch (e) {
