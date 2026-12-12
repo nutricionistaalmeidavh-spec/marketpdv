@@ -27,7 +27,7 @@ const SessionContext = createContext<Session>({
 });
 export const useSession = () => useContext(SessionContext);
 
-type Stage = 'loading' | 'offline' | 'setup' | 'login' | 'recover' | 'ready';
+type Stage = 'loading' | 'offline' | 'unavailable' | 'setup' | 'login' | 'recover' | 'ready';
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const [stage, setStage] = useState<Stage>('loading');
@@ -41,7 +41,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
       setStage(s.setup ? 'setup' : s.user ? 'ready' : 'login');
     } catch (e) {
       // Demonstração (?demo=1) e Vite sem servidor seguem em modo local.
-      setStage(e instanceof ApiError && e.status !== 0 && e.status !== 404 && e.status < 500 ? 'login' : 'offline');
+      setUser(null);
+      setStage(e instanceof ApiError && e.status !== 0 && e.status !== 404 && e.status < 500 ? 'login' : 'unavailable');
     }
   }, []);
 
@@ -58,6 +59,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   };
 
   if (stage === 'loading') return <div className="auth-screen" aria-busy="true" />;
+  if (stage === 'unavailable') return <AuthCard title="Servidor indisponível" subtitle="Nenhuma operação será registrada até o servidor local voltar." icon={<ShieldCheck size={20} />}><button className="btn primary" onClick={() => void refresh()}>Tentar novamente</button></AuthCard>;
   if (stage === 'setup') return <SetupScreen onDone={refresh} />;
   if (stage === 'login') return <LoginScreen onDone={refresh} onRecover={() => setStage('recover')} />;
   if (stage === 'recover') return <RecoverScreen onDone={() => setStage('login')} />;

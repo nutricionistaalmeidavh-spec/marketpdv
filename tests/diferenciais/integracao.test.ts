@@ -32,15 +32,15 @@ test('vendedor, comissão na venda e estorno na devolução, com relatório pelo
   }
 });
 
-test('rotas que dependem de P1/P2 respondem 503 claro até serem ligadas', async () => {
+test('rotas usam integração real por padrão e aceitam substituição isolada em teste', async () => {
   const srv = await startServer();
   makeUser(srv.db, 'admin', 'admin');
   try {
     const c = srv.client();
     await c.post('/api/auth/login', { username: 'admin', password: 'senha-forte-123' });
     const r = await c.get('/api/compras/sugestao');
-    assert.equal(r.status, 503);
-    assert.match(r.body.error, /purchaseInputs/);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body, []);
     registerPorts({ purchaseInputs: () => [{ productId: 'p1', name: 'Leite', vendasDiarias: Array(28).fill(10_000), estoqueMilli: 0 }] });
     const ok = await c.get('/api/compras/sugestao?cobertura=7');
     assert.equal(ok.body[0].urgencia, 'ruptura');

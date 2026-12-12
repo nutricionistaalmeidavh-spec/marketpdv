@@ -3,7 +3,7 @@
 // aqui (normalmente no módulo de comandos de produtos/estoque). Sem registro, a rota responde 503
 // com uma mensagem clara em vez de quebrar.
 import type { Db } from '../db.ts';
-import { AppError } from '../errors.ts';
+import { defaultPorts } from './integracao.ts';
 import type { LookupProduct, StockAdjustment, StockInfo } from './rede/inventario.ts';
 import type { ProdutoCompra } from './compras/sugestao.ts';
 import type { ResumoLoja } from './ia/assistente.ts';
@@ -30,8 +30,7 @@ export function registerPorts(p: Ports): void {
 }
 
 export function port<K extends keyof Ports>(name: K): NonNullable<Ports[K]> {
-  const fn = ports[name];
-  if (!fn) throw new AppError(503, 'Recurso ainda não disponível nesta versão (' + name + ')');
+  const fn = ports[name] ?? defaultPorts[name];
   return fn as NonNullable<Ports[K]>;
 }
 
