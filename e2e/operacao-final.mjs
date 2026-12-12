@@ -86,6 +86,22 @@ try{
  await page.getByRole('img',{name:'Código de barras 4006381333931'}).waitFor();
  mkdirSync('artifacts',{recursive:true});await page.screenshot({path:'artifacts/etiquetas.png'});
  await page.goto(base+'/#/gestao/backups');await page.getByRole('button',{name:'Criar backup agora'}).click();await page.getByText('Backup criado e verificado.').waitFor();await page.getByRole('button',{name:'Verificar e restaurar'}).first().click();await page.getByRole('dialog',{name:'Restaurar backup'}).waitFor();assert.equal(await page.getByRole('button',{name:'Restaurar banco'}).isDisabled(),true);await page.screenshot({path:'artifacts/backup.png'});await page.getByRole('button',{name:'Voltar',exact:true}).click();
+ // Backup protegido e diagnóstico em telas reais, sem modificar o banco.
+ await page.getByLabel('Proteger novo backup manual por senha').check();
+ await page.getByLabel('Senha (mínimo 12 caracteres)').fill('senha-backup-e2e-2026');
+ await page.getByRole('button',{name:'Criar backup agora'}).click();
+ await page.getByText('Backup criado e verificado.').waitFor();
+ await page.getByRole('row').filter({hasText:'Protegido'}).first().getByRole('button',{name:'Verificar e restaurar'}).click();
+ await page.getByLabel('Senha do backup').fill('senha-incorreta-2026');
+ await page.getByRole('button',{name:'Conferir integridade'}).click();
+ await page.getByRole('dialog',{name:'Conferir backup'}).getByRole('alert').waitFor();
+ await page.getByLabel('Senha do backup').fill('senha-backup-e2e-2026');
+ await page.getByRole('button',{name:'Conferir integridade'}).click();
+ await page.getByRole('dialog',{name:'Restaurar backup'}).waitFor();
+ await page.screenshot({path:'artifacts/backup-protegido.png'});
+ await page.getByRole('button',{name:'Voltar',exact:true}).click();
+ await page.goto(base+'/#/gestao/diagnostico');await page.getByText('SQLite: integridade OK').waitFor();await page.screenshot({path:'artifacts/diagnostico.png'});
+ await page.goto(base+'/#/gestao/monitor');await page.getByRole('heading',{name:'Giro, demanda e ruptura'}).waitFor();await page.screenshot({path:'artifacts/alertas.png'});
  assert.deepEqual(errors,[],'nenhum erro de execução no browser');
  console.log('E2E: venda, resposta perdida, recuperação, devolução e etiqueta OK');
 }finally{await browser?.close();server.kill();await new Promise(r=>setTimeout(r,300));rmSync(dir,{recursive:true,force:true});}
