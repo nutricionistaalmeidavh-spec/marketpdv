@@ -14,10 +14,11 @@ import financeLinks from './0410_finance_links.ts';
 
 import returns from './0420_returns.ts';
 import pix from './0430_pix.ts';
+import exchanges from './0440_exchanges.ts';
 export interface Migration {
   version: number;
   name: string;
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix];
+export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix, exchanges];

@@ -173,7 +173,7 @@ export function saveCustomer(db: Db, c: Customer, now: number): void {
 }
 
 export const loadReceivables = (db: Db, customerId?: string): Receivable[] =>
-  (db.prepare(`SELECT r.*,CASE WHEN f.id IS NULL THEN r.paid WHEN f.cancelled=1 THEN r.amount ELSE COALESCE((SELECT SUM(amount) FROM fin_settlements WHERE account_id=f.id),0) END AS effective_paid FROM receivables r LEFT JOIN fin_accounts f ON f.request_id=r.id ${customerId?'WHERE r.customer_id=?':''} ORDER BY r.due`).all(...(customerId?[customerId]:[])) as Row[]).map((r) => ({ id: r.id, customerId: r.customer_id, saleId: r.sale_id, amount: r.amount, paid: r.effective_paid, due: r.due, createdAt: r.created_at }));
+  (db.prepare(`SELECT r.*,CASE WHEN f.id IS NULL THEN r.paid WHEN f.cancelled=1 THEN r.amount ELSE r.amount-f.amount+COALESCE((SELECT SUM(amount) FROM fin_settlements WHERE account_id=f.id),0) END AS effective_paid FROM receivables r LEFT JOIN fin_accounts f ON f.request_id=r.id ${customerId?'WHERE r.customer_id=?':''} ORDER BY r.due`).all(...(customerId?[customerId]:[])) as Row[]).map((r) => ({ id: r.id, customerId: r.customer_id, saleId: r.sale_id, amount: r.amount, paid: r.effective_paid, due: r.due, createdAt: r.created_at }));
 
 export function saveReceivables(db: Db, before: readonly Receivable[], after: readonly Receivable[]): void {
   for (const r of after) {

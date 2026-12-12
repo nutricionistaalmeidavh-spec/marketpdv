@@ -137,9 +137,9 @@ export function createLanServer(opts: LanServerOptions): { server: Server; close
       if(device.role==='caixa' && url.pathname.startsWith('/lan/api/caixa/')){
         if(!user)throw new AppError(401,'Entre com seu usuário');
         const path='/api/'+url.pathname.slice('/lan/api/caixa/'.length);
-        const allowed=['/api/products','/api/customers','/api/promotions','/api/checkout-settings','/api/cash/current','/api/sales/last','/api/sales/by-number','/api/sales/by-command','/api/stock','/api/purchases','/api/compras/sugestao','/api/financeiro','/api/relatorios/registros','/api/comissoes','/api/pix/cobranca','/api/sales/return-preview'];
+        const allowed=['/api/products','/api/customers','/api/promotions','/api/checkout-settings','/api/cash/current','/api/sales/last','/api/sales/by-number','/api/sales/by-command','/api/stock','/api/purchases','/api/compras/sugestao','/api/financeiro','/api/relatorios/registros','/api/comissoes','/api/pix/cobranca','/api/sales/return-preview','/api/sales/exchange-preview'];
         if(!allowed.includes(path))throw new AppError(404,'Não encontrado');
-        const method=req.method??'';if(method!=='GET'&&!(method==='POST'&&['/api/pix/cobranca','/api/sales/return-preview'].includes(path)))throw new AppError(405,'Método não permitido');
+        const method=req.method??'';if(method!=='GET'&&!(method==='POST'&&['/api/pix/cobranca','/api/sales/return-preview','/api/sales/exchange-preview'].includes(path)))throw new AppError(405,'Método não permitido');
         const def=findRoute(method,path);
         if(!def||!def.permission||!can(user,def.permission))throw new AppError(403,'Seu perfil não permite esta operação');
         const localUrl=new URL(path+url.search,url.origin);

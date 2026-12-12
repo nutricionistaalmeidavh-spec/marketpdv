@@ -111,6 +111,7 @@ export function executeCommand(
   if (!can(user, def.permission)) throw new AppError(403, 'Seu perfil não permite esta operação');
   const data = def.parse(raw);
 
+  const outer=db.isTransaction;
   const outcome = transaction(db, () => {
     const base = { db, user, now, commandId };
     let approvedBy: User | null = null;
@@ -140,6 +141,6 @@ export function executeCommand(
     ).run(commandId, def.action, user.id, hash, JSON.stringify(def.secretResult ? { secret: true } : result), now);
     return { result, replayed: false };
   });
-  const topics=TOPICS[def.action.split('.')[0]];if(topics)emitChange(...topics);
+  const topics=TOPICS[def.action.split('.')[0]];if(topics&&!outer)emitChange(...topics);
   return outcome;
 }
