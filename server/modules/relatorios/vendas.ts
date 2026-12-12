@@ -68,7 +68,7 @@ export function loadSales(db: Db, fromMs: number, toMs: number): SaleRecord[] {
         amount -= off;
         left -= off;
       }
-      return { method, amount };
+      return { method, amount,...(typeof p.fee_cents==='number'?{fee:p.fee_cents}:{}),...(typeof p.installments==='number'?{installments:p.installments}:{}),...(typeof p.acquirer==='string'?{acquirer:p.acquirer}:{}),...(typeof p.first_due_days==='number'?{firstDueDays:p.first_due_days}:{}) };
     }).filter((p) => p.amount > 0);
     return {
       id: s.id as string,
@@ -77,6 +77,7 @@ export function loadSales(db: Db, fromMs: number, toMs: number): SaleRecord[] {
       operator: s.operator_name as string,
       register: 'Caixa',
       customer: (s.customer_name as string) || 'Consumidor final',
+      ...(typeof s.customer_id==='string'?{customerId:s.customer_id}:{}),
       status: s.cancelled ? 'cancelada' : 'concluida',
       discount: s.discount as number,
       total: s.total as number,

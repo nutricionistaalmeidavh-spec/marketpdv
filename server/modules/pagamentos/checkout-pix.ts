@@ -33,6 +33,9 @@ export async function pollCheckoutPix(db:Db,userId:string,id:string,gatewayOverr
  if(r.status==='pago'||r.status==='cancelado')return publicRow(r);
  if(r.status==='iniciando')return createCheckoutPix(db,userId,id,r.amount,gatewayOverride);
  try{const g=await (gatewayOverride??gateway(db)).get(r.txid);check(g.txid===r.txid,'Identificador divergente');
+ const latest=row(db,id)!;
+ if(latest.status==='pago'||latest.sale_id)return publicRow(latest);
+ if(latest.status==='cancelado'&&g.status!=='CONCLUIDA')return publicRow(latest);
  if(g.status==='CONCLUIDA'){check(g.paidCents===r.amount&&g.endToEndId,'Valor recebido divergente');db.prepare("UPDATE checkout_pix SET status='pago',end_to_end=? WHERE id=?").run(g.endToEndId,id);}
  else if(g.status.startsWith('REMOVIDA'))db.prepare("UPDATE checkout_pix SET status='cancelado' WHERE id=?").run(id);
  else if(Date.now()>r.expires_at)db.prepare("UPDATE checkout_pix SET status='expirado' WHERE id=?").run(id);

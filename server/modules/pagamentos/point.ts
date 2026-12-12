@@ -30,6 +30,11 @@ function apply(db:Db,r:Row,o:PointOrder){
    if(r.method==='credito')check(Number(p.payment_method?.installments??1)===r.installments,'Parcelamento Point divergente: confira a transação');
  }
  if(!['created','at_terminal','action_required','processed','failed','canceled','expired','refunded'].includes(status))status='action_required';
+ // Uma resposta atrasada não pode reabrir uma cobrança ou apagar uma confirmação.
+ const latest=row(db,r.id)!;
+ if(latest.sale_id)return output(latest);
+ if(latest.status==='processed'&&(status!=='processed'&&(status!=='refunded'||r.status!=='processed')))return output(latest);
+ if(terminalStatus.has(latest.status)&&status!=='processed'&&!terminalStatus.has(status))return output(latest);
  db.prepare('UPDATE checkout_point SET order_id=?,payment_id=?,status=? WHERE id=?').run(o.id,p.id??null,status,r.id);
  return output(row(db,r.id)!);
 }

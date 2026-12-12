@@ -8,6 +8,10 @@ const {randomUUID}=require('node:crypto');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const update = require('./update.cjs');
+const {trustedUrl,externalUrl,trustedIpc}=require('./security.cjs');
+const LOCAL_FILE=require('node:url').pathToFileURL(path.join(__dirname,'..','dist','index.html')).pathname;
+const trusted=(url)=>trustedUrl(url,useServer?ORIGIN:null,LOCAL_FILE);
+const ipcTrusted=(event)=>trustedIpc(event,useServer?ORIGIN:null,LOCAL_FILE);
 
 const PORT = Number(process.env.MARKETPDV_PORT || 4317);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -91,16 +95,18 @@ function createWindow() {
     const candidates=ports.slice(0,20);
     dialog.showMessageBox(win,{type:'question',title:'Balança serial',message:'Selecione a porta da balança',buttons:[...candidates.map(p=>p.displayName||p.portName||p.portId),'Cancelar'],cancelId:candidates.length,defaultId:candidates.length}).then(({response})=>callback(candidates[response]?.portId||''),()=>callback(''));
   });
-  win.webContents.session.setPermissionCheckHandler((contents,permission,origin)=>permission==='serial'&&contents===win.webContents&&origin===ORIGIN);
-  win.webContents.session.setDevicePermissionHandler(details=>details.deviceType==='serial'&&details.origin===ORIGIN);
+  win.webContents.session.setPermissionCheckHandler((contents,permission,origin)=>permission==='serial'&&contents===win.webContents&&useServer&&origin===ORIGIN&&trusted(contents.getURL()));
+  win.webContents.session.setPermissionRequestHandler((contents,permission,callback,details)=>callback(permission==='serial'&&contents===win.webContents&&useServer&&trusted(contents.getURL())&&details.isMainFrame===true));
+  win.webContents.session.setDevicePermissionHandler(details=>useServer&&details.deviceType==='serial'&&details.origin===ORIGIN);
   // Links externos abrem no navegador do sistema, nunca dentro do app.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://')) shell.openExternal(url);
+    const external=externalUrl(url);if(external&&trusted(win.webContents.getURL()))void shell.openExternal(external).catch(()=>{});
     return { action: 'deny' };
   });
-  win.webContents.on('will-navigate', (e, url) => {
-    try{const u=new URL(url);if(useServer?u.origin!==ORIGIN:u.pathname!==require('node:url').pathToFileURL(path.join(ROOT,'dist','index.html')).pathname||u.protocol!=='file:')e.preventDefault();}catch{e.preventDefault();}
-  });
+  const guardNavigation=(e,url)=>{if(!trusted(url))e.preventDefault();};
+  win.webContents.on('will-navigate',guardNavigation);
+  win.webContents.on('will-redirect',guardNavigation);
+  win.webContents.on('will-attach-webview',e=>e.preventDefault());
   if (useServer) win.loadURL(ORIGIN + '/');
   else win.loadFile(path.join(ROOT, 'dist', 'index.html'));
   return win;
@@ -134,12 +140,13 @@ async function checkForUpdate(win) {
   }
 }
 
-ipcMain.on('window:minimize', (e) => BrowserWindow.fromWebContents(e.sender)?.minimize());
+ipcMain.on('window:minimize', (e) => {if(ipcTrusted(e))BrowserWindow.fromWebContents(e.sender)?.minimize();});
 ipcMain.on('window:maximize', (e) => {
+  if(!ipcTrusted(e))return;
   const w = BrowserWindow.fromWebContents(e.sender);
   if (w) (w.isMaximized() ? w.unmaximize() : w.maximize());
 });
-ipcMain.on('window:close', (e) => BrowserWindow.fromWebContents(e.sender)?.close());
+ipcMain.on('window:close', (e) => {if(ipcTrusted(e))BrowserWindow.fromWebContents(e.sender)?.close();});
 
 app.on('second-instance', () => {
   const w = BrowserWindow.getAllWindows()[0];

@@ -4,7 +4,9 @@ import {
   Diamond, Keyboard, Minus, Package, Pause, Printer, Settings, ShoppingCart, Square, Tag,
   User, UserPlus, Users, Wallet, X, RotateCcw,Undo2,
 } from 'lucide-react';
-import { CATALOG_BY_ID as DEMO_CATALOG, CATEGORIES as DEMO_CATEGORIES, PRODUCTS as DEMO_PRODUCTS } from './data/catalog.ts';
+import {useCashData} from './features/sales/useCashData.ts';
+import {STORAGE_KEY,loadState,saleNo,receiptFromServer,type Receipt,type Persisted,type ServerReceipt} from './features/sales/cash-state.ts';
+import {CustomerDialog,ReceiptView} from './features/sales/CashReceipt.tsx';
 import {
   addItem, change, computeTotals, lineSubtotal, newSale, NO_DISCOUNT, removeItem, setDiscount, setQty,
 } from './domain/cart.ts';
@@ -13,75 +15,25 @@ import {findByEan} from './domain/search.ts';
 import type { PaymentMethod, Sale, Product } from './domain/types.ts';
 import { Modal } from './components/Modal.tsx';
 import { useSession } from './auth/AuthGate.tsx';
-import {invalidateReads} from './api/read-cache.ts';
-import {connectRealtime,type Topic} from './features/rede/realtime-client.ts';
-import { api, ApiError, command, newCommandId,isLanCash,lanToken } from './api/client.ts';
+import { api, ApiError, command, newCommandId } from './api/client.ts';
 import {undoLast,type AddEvent} from './features/sales/quick.ts';
+import {QuickProductDialog} from './features/sales/QuickProductDialog.tsx';
 import {CashCatalog} from './features/sales/CashCatalog.tsx';
 import {CashClock,useActivePromotions} from './features/sales/CashClock.tsx';
 import {CartItems} from './features/sales/CartItems.tsx';
 import {WeightDialog} from './features/peripherals/WeightDialog.tsx';
 import { PaymentDialog } from './features/payments/PaymentDialog.tsx';
-import { loadPaymentSettings, type PaymentSettings } from './features/payments/settings.ts';
 import type { CheckoutResult } from './features/payments/checkout.ts';
 import { METHOD_LABEL } from './features/cash/shift.ts';
 import { CashMoveDialog, CloseShiftDialog, OpenShiftDialog, useShift } from './features/cash/CashDialogs.tsx';
 
-import type { CatalogProduct } from './features/catalog/products.ts';
-import {reconcileCatalog,projectCatalog} from './features/catalog/stable.ts';
 import { resolveScan } from './features/catalog/products.ts';
-import type { Customer } from './features/customers/customers.ts';
-import {promotionDiscounts, type PromoRule } from './features/promotions/promotions.ts';
-const STORAGE_KEY = 'marketpdv:caixa:v2';
+import {promotionDiscounts } from './features/promotions/promotions.ts';
 const OPERATOR_LOCAL = 'João Silva';
 const REGISTER = 'Caixa 01';
-const CUSTOMERS_DEFAULT = ['Consumidor final', 'Maria Oliveira', 'Carlos Pereira'];
 
 
-interface Receipt {
-  sale: Sale;
-  products?: Product[];
-  method: PaymentMethod;
-  /** Pagamento misto (P1). Cupons antigos só têm `method`/`received`. */
-  payments?: { method: PaymentMethod; amount: number }[];
-  installments?: number;
-  subtotal: Cents;
-  discount: Cents;
-  total: Cents;
-  received: Cents;
-  change: Cents;
-  at: string;
-}
-
-interface Persisted {
-  sale: Sale;
-  suspended: Sale[];
-  nextNumber: number;
-  lastReceipt: Receipt | null;
-  customers: string[];
-}
-
-function demoState(): Persisted {
-  let sale = newSale(154);
-  sale = addItem(sale, 'p01');
-  sale = addItem(sale, 'p03');
-  sale = addItem(sale, 'p02', 2);
-  sale = addItem(sale, 'p06');
-  return { sale, suspended: [], nextNumber: 155, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
-}
-
-function loadState(key: string): Persisted {
-  if (new URLSearchParams(location.search).has('demo')) return demoState();
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw) return JSON.parse(raw) as Persisted;
-  } catch { /* estado corrompido: começa do zero */ }
-  return { sale: newSale(1), suspended: [], nextNumber: 2, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
-}
-
-const saleNo = (n: number) => `Nº ${String(n).padStart(6, '0')}`;
-
-type ModalKind = null | 'pay' | 'cancel' | 'shortcuts' | 'receipt' | 'customer' | 'suspended' | 'cash-menu' | 'suprimento' | 'sangria' | 'close-shift';
+type ModalKind = null | 'pay' | 'cancel' | 'shortcuts' | 'receipt' | 'customer' | 'suspended' | 'cash-menu' | 'suprimento' | 'sangria' | 'close-shift' | 'quick-product';
 
 declare global {
   interface Window {
@@ -93,48 +45,9 @@ export default function App() {
   const session = useSession();
   const OPERATOR = session.user?.name ?? OPERATOR_LOCAL;
   const storageKey = STORAGE_KEY + ':' + (session.user?.id ?? 'demo');
-  const [state, setState] = useState<Persisted>(()=>loadState(storageKey));
-  const [realCatalog,setRealCatalog]=useState<CatalogProduct[]>([]);
-  const [realCustomers,setRealCustomers]=useState<Customer[]>([]);
-  const [promotions,setPromotions]=useState<PromoRule[]>([]);
-  const [ready,setReady]=useState(!session.online);
-  const [settings,setSettings]=useState<PaymentSettings>(()=>session.online?{...loadPaymentSettings(),pix:null,applyFees:false}:loadPaymentSettings());
-  const reloadBusy=useRef(false),dirty=useRef(new Set<string>()),refreshFailed=useRef(false);
-  const reload = useCallback(async(topics:Topic[]|'tudo'='tudo')=>{
-    if(!session.online)return;
-    const all=topics==='tudo'||refreshFailed.current;
-    if(all||topics.includes('produtos'))dirty.current.add('products');
-    if(all||topics.includes('precos')){dirty.current.add('products');dirty.current.add('promotions');}
-    if(all||topics.includes('clientes'))dirty.current.add('customers');
-    if(all||topics.includes('configuracoes'))dirty.current.add('settings');
-    if(reloadBusy.current||!dirty.current.size)return;
-    reloadBusy.current=true;
-    try{
-      while(dirty.current.size){
-        const batch=new Set(dirty.current);dirty.current.clear();
-        const results=await Promise.allSettled([
-          batch.has('products')&&api.get<{products:CatalogProduct[]}>('/api/products').then(p=>setRealCatalog(old=>reconcileCatalog(old,p.products))),
-          batch.has('customers')&&api.get<{customers:Customer[]}>('/api/customers').then(c=>setRealCustomers(old=>sameData(old,c.customers.filter(x=>x.active)))).catch(e=>{if(e instanceof ApiError&&e.status===403)setRealCustomers(old=>old.length?[]:old);else throw e;}),
-          batch.has('promotions')&&api.get<{promotions:PromoRule[]}>('/api/promotions').then(p=>setPromotions(old=>sameData(old,p.promotions))),
-          batch.has('settings')&&api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean}>('/api/checkout-settings').then(config=>setSettings(old=>sameData(old,{...old,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point})))
-        ]);
-        const failure=results.find(r=>r.status==='rejected');if(failure?.status==='rejected')throw failure.reason;
-      }
-      refreshFailed.current=false;setReady(true);
-    }catch(e){refreshFailed.current=true;setReady(false);dirty.current.clear();setToast((e as Error).message);}
-    finally{reloadBusy.current=false;}
-  },[session.online]);
-  useEffect(()=>{
-    if(!session.online)return;
-    const firstLoad=setTimeout(()=>void reload(),500);
-    const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:topics=>{clearTimeout(firstLoad);invalidateReads(topics);void reload(topics)}});
-    let ticks=0;
-    const t=setInterval(()=>{if(refreshFailed.current||rt.status!=='online'||++ticks%4===0)void reload();},30000);
-    return()=>{clearTimeout(firstLoad);rt.stop();clearInterval(t);};
-  },[reload,session.online]);
-  const PRODUCTS = useMemo<Product[]>(()=>session.online?projectCatalog(realCatalog):DEMO_PRODUCTS,[session.online,realCatalog]);
-  const CATALOG_BY_ID = useMemo(()=>new Map(PRODUCTS.map(p=>[p.id,p])),[PRODUCTS]);
-  const CATEGORIES = useMemo(()=>session.online?[...new Set(PRODUCTS.map(p=>p.category))].sort().map(id=>({id,label:DEMO_CATEGORIES.find(c=>c.id===id)?.label??id})):DEMO_CATEGORIES,[session.online,PRODUCTS]);
+  const [state, setState] = useState<Persisted>(()=>loadState(storageKey,location.search,localStorage));
+  const [toast, setToast] = useState<string | null>(null);
+  const {realCatalog,realCustomers,promotions,ready,settings,reload,PRODUCTS,CATALOG_BY_ID,CATEGORIES}=useCashData(session.online,setToast);
   // Um commandId por venda em pagamento: repetir após falha de rede não duplica a venda.
   const saleCommandId = useRef<{ number: number; id: string } | null>(null);
   const finalizing = useRef(false);
@@ -148,8 +61,9 @@ export default function App() {
   useEffect(()=>setHistory(h=>h.length?[]:h),[sale.number]);
   const [method, setMethod] = useState<PaymentMethod>('dinheiro');
   const [modal, setModal] = useState<ModalKind>(null);
+  const openQuickProduct=useCallback(()=>setModal('quick-product'),[]);
+  const canQuickProduct=session.online&&!!session.user?.effectivePermissions.includes('catalog');
   const [weigh,setWeigh]=useState<Product|null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   const [discountMode, setDiscountMode] = useState<'value' | 'percent'>(
     sale.discount.kind === 'percent' ? 'percent' : 'value',
   );
@@ -166,9 +80,9 @@ export default function App() {
     if(!pending)return;
     setRecovering(true);
     try{
-      const {sale:done}=await api.get<{sale:null|{number:number,customer:string|null,subtotal:number,discount:number,total:number,paid:number,change:number,createdAt:number,items:{productId:string,name:string,ean:string|null,unitPrice:number,qty:number}[],payments:{method:PaymentMethod,amount:number}[]}}>('/api/sales/by-command?id='+encodeURIComponent(pending.id));
+      const {sale:done}=await api.get<{sale:ServerReceipt|null}>('/api/sales/by-command?id='+encodeURIComponent(pending.id));
       if(done){
-        const r:Receipt={sale:{number:done.number,customer:done.customer??'Consumidor final',lines:done.items.map(i=>({productId:i.productId,qty:i.qty/1000})),discount:{kind:'value',cents:done.discount}},products:done.items.map(i=>({id:i.productId,name:i.name,detail:'',ean:i.ean??'',price:i.unitPrice,category:'',salesRank:0})),method:done.payments[0]?.method??'dinheiro',payments:done.payments,subtotal:done.subtotal,discount:done.discount,total:done.total,received:done.paid,change:done.change,at:new Date(done.createdAt).toISOString()};
+        const r=receiptFromServer(done);
         setState(st=>{const next={...st,sale:st.sale.number===pending!.number?newSale(Math.max(st.nextNumber,done.number+1)):st.sale,suspended:st.suspended.filter(x=>x.number!==pending!.number),nextNumber:Math.max(st.nextNumber+1,done.number+2),lastReceipt:r};localStorage.setItem(storageKey,JSON.stringify(next));localStorage.removeItem(pendingKey);return next;});saleCommandId.current=null;setPendingReview(false);
         setToast('Venda recuperada do servidor; não é necessário cobrar novamente.');
       }else{saleCommandId.current=pending;setPendingReview(true);setToast('Venda pendente ainda não registrada. Confira o pagamento antes de finalizar.');}
@@ -324,16 +238,18 @@ export default function App() {
       const p = CATALOG_BY_ID.get(l.productId);
       return p ? [{ productId: p.id, ean: p.ean || null, name: `${p.name} ${p.detail}`.trim(), unitPrice: p.price, qty: Math.round(l.qty * 1000) }] : [];
     });
+    if(items.length!==sale.lines.length){setToast('Há produto indisponível no carrinho. Confira antes de cobrar.');setPendingReview(true);return null;}
     try {
       const r = await command<{ number: number }>(
         'sale.finalize',
         {
           customer: sale.customer,
+          customerId: sale.customerId??null,
           items,
           discount: totals.discount,
           // Dinheiro vai com o valor entregue (o servidor calcula o troco); cartão/Pix/fiado pelo valor base.
-          payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base })),
-          fiado: pay.fiado?{...pay.fiado,customerId:realCustomers.find(c=>c.name===pay.fiado?.customerId)?.id??pay.fiado.customerId}:null,
+          payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base, ...(p.method==='credito'?{installments:pay.cardPlan?.installments??1}: {}), ...(['credito','debito'].includes(p.method)&&pay.acquirer?{acquirer:pay.acquirer}:{}) })),
+          fiado: pay.fiado?{...pay.fiado,customerId:sale.customerId??pay.fiado.customerId}:null,
           ...(approval ? { approval } : {}),
         },
         saleCommandId.current.id,
@@ -473,7 +389,7 @@ export default function App() {
       </header>
 
       <main className="workspace">
-        <CashCatalog key={session.user?.id??'demo'} catalog={PRODUCTS} categories={CATEGORIES} operatorId={session.user?.id??'demo'} eanRef={eanRef} searchRef={searchRef} addProduct={addProduct} scan={scan} focusScanner={focusScanner}/>
+        <CashCatalog key={session.user?.id??'demo'} catalog={PRODUCTS} categories={CATEGORIES} operatorId={session.user?.id??'demo'} eanRef={eanRef} searchRef={searchRef} addProduct={addProduct} scan={scan} focusScanner={focusScanner} onQuickProduct={canQuickProduct?openQuickProduct:undefined}/>
 
         {/* ===== Venda ===== */}
         <section className="sale panel" aria-label="Venda em andamento">
@@ -493,8 +409,8 @@ export default function App() {
           <div className="customer-row">
             <div className="input select">
               <User size={16} />
-              <select id="cliente" value={sale.customer} onChange={(e) => updateSale((s) => ({ ...s, customer: e.target.value }))}>
-                {customers.map((c) => <option key={c}>{c}</option>)}
+              <select id="cliente" value={session.online?(sale.customerId??''):sale.customer} onChange={e=>{const value=e.target.value;if(session.online){const c=realCustomers.find(x=>x.id===value);updateSale(s=>({...s,customer:c?.name??'Consumidor final',customerId:c?.id}));}else updateSale(s=>({...s,customer:value}));}}>
+                {session.online?<><option value="">Consumidor final</option>{realCustomers.map(c=><option key={c.id} value={c.id}>{c.name}{realCustomers.filter(x=>x.name===c.name).length>1?' · '+c.id.slice(-6):''}</option>)}</>:customers.map(c=><option key={c}>{c}</option>)}
               </select>
             </div>
             <button className="icon-btn outline" aria-label="Novo cliente" onClick={() => setModal('customer')}>
@@ -631,18 +547,20 @@ export default function App() {
           </ul>
         </Modal>
       )}
+      {modal === 'quick-product' && canQuickProduct && <QuickProductDialog onClose={()=>setModal(null)} onSaved={()=>{setModal(null);setToast('Produto cadastrado. Busque o item para adicionar à venda.');void reload();}}/>}
       {modal === 'customer' && (
         <CustomerDialog
           onClose={() => setModal(null)}
           onSave={async (name) => {
+            const customerId=session.online?newCommandId():undefined;
             if(session.online){
-              try {await command('customer.save',{id:newCommandId(),name,cpf:'',phone:'',addresses:[],creditLimit:0,active:true});await reload();}
+              try {await command('customer.save',{id:customerId,name,cpf:'',phone:'',addresses:[],creditLimit:0,active:true});await reload();}
               catch(e){setToast((e as Error).message);return;}
             }
             setState((st) => ({
               ...st,
               customers: st.customers.includes(name) ? st.customers : [...st.customers, name],
-              sale: { ...st.sale, customer: name },
+              sale: { ...st.sale, customer: name, customerId },
             }));
             setModal(null);
           }}
@@ -678,52 +596,3 @@ export default function App() {
 }
 
 
-function CustomerDialog({ onClose, onSave }: { onClose: () => void; onSave: (name: string) => void }) {
-  const [name, setName] = useState('');
-  const valid = name.trim().length >= 3;
-  return (
-    <Modal
-      title="Novo cliente"
-      onClose={onClose}
-      footer={<>
-        <button className="btn" onClick={onClose}>Voltar</button>
-        <button className="btn primary" disabled={!valid} onClick={() => onSave(name.trim())}>Salvar</button>
-      </>}
-    >
-      <form onSubmit={(e) => { e.preventDefault(); if (valid) onSave(name.trim()); }}>
-        <label className="label" htmlFor="nome-cliente">Nome do cliente</label>
-        <div className="input"><User size={16} /><input id="nome-cliente" data-autofocus value={name} onChange={(e) => setName(e.target.value)} /></div>
-      </form>
-    </Modal>
-  );
-}
-
-function ReceiptView({ r }: { r: Receipt }) {
-  return (
-    <div className="receipt" id="cupom">
-      <p className="center"><b>MarketPDV</b><br />Mercado e Conveniência<br />CUPOM NÃO FISCAL</p>
-      <p>{saleNo(r.sale.number)} · {new Date(r.at).toLocaleString('pt-BR')}<br />Cliente: {r.sale.customer}</p>
-      <hr />
-      {r.sale.lines.map((l) => {
-        const p = r.products?.find(p=>p.id===l.productId) ?? DEMO_CATALOG.get(l.productId);
-        if (!p) return null;
-        return (
-          <div key={l.productId} className="r-line">
-            <span>{l.qty} x {p.name} {p.detail}</span>
-            <span>{formatBRL(lineSubtotal(l, p))}</span>
-          </div>
-        );
-      })}
-      <hr />
-      <div className="r-line"><span>Subtotal</span><span>{formatBRL(r.subtotal)}</span></div>
-      {r.discount > 0 && <div className="r-line"><span>Desconto</span><span>− {formatBRL(r.discount)}</span></div>}
-      <div className="r-line"><b>TOTAL</b><b>{formatBRL(r.total)}</b></div>
-      {(r.payments ?? [{ method: r.method, amount: r.received }]).map((p, i) => (
-        <div key={i} className="r-line"><span>{METHOD_LABEL[p.method] ?? p.method}{p.method === 'credito' && r.installments && r.installments > 1 ? ` (${r.installments}x)` : ''}</span><span>{formatBRL(p.method === 'dinheiro' && r.payments ? p.amount + r.change : p.amount)}</span></div>
-      ))}
-      {r.change > 0 && <div className="r-line"><span>Troco</span><span>{formatBRL(r.change)}</span></div>}
-    </div>
-  );
-}
-
-function sameData<T>(old:T,next:T):T{return JSON.stringify(old)===JSON.stringify(next)?old:next;}

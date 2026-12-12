@@ -28,7 +28,7 @@ const ScannerField=memo(function ScannerField({eanRef,scan}:{eanRef:InputRef,sca
               {eanError && <span className="field-error" role="alert">{eanError}</span>}
             </form>);
 });
-export const CashCatalog=memo(function CashCatalog({catalog,categories,operatorId,eanRef,searchRef,addProduct,scan,focusScanner}:{catalog:Product[],categories:{id:string,label:string}[],operatorId:string,eanRef:InputRef,searchRef:InputRef,addProduct:(id:string)=>void,scan:Scan,focusScanner:()=>void}){
+export const CashCatalog=memo(function CashCatalog({catalog,categories,operatorId,eanRef,searchRef,addProduct,scan,focusScanner,onQuickProduct}:{catalog:Product[],categories:{id:string,label:string}[],operatorId:string,eanRef:InputRef,searchRef:InputRef,addProduct:(id:string)=>void,scan:Scan,focusScanner:()=>void,onQuickProduct?:()=>void}){
   const [category,setCategory]=useState<CategoryId|'todos'>('todos');
   const [query,setQuery]=useState('');
   const [sort,setSort]=useState<SortKey>('mais-vendidos');
@@ -80,6 +80,7 @@ export const CashCatalog=memo(function CashCatalog({catalog,categories,operatorI
           <div className="catalog-head">
             <h2>Produtos <small className="muted">{products.length} encontrados</small></h2>
             <div className="catalog-tools">
+              {onQuickProduct&&<button className="btn" onClick={onQuickProduct}><Plus size={15}/> Cadastro rápido</button>}
               <button className={'btn'+(favoriteOnly?' primary':'')} aria-pressed={favoriteOnly} onClick={()=>{setFavoriteOnly(v=>!v);setVisibleCount(80)}}><Star size={15}/> Favoritos</button>
               <label htmlFor="ordem">Ordenar:</label>
               <select id="ordem" value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>

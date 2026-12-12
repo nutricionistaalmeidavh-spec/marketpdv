@@ -9,11 +9,18 @@ import { buildDatasets, SECTION_LABEL, SECTIONS, type Dataset, type Section as S
 import type { SaleRecord } from '../relatorios/tipos.ts';
 import { Empty, pct, Section } from './ui.tsx';
 
+import {customerProfiles,rankProducts,type RankMetric} from '../relatorios/commercial.ts';
+import {basketAnalysis} from '../relatorios/basket.ts';
+
 type View = 'produtos' | 'categorias' | 'operadores' | 'pagamentos';
 
 export function Relatorios({ sales, accounts, period, onExported, notify }: { sales: SaleRecord[]; accounts: Account[]; period: Period; onExported: () => void; notify: (msg: string, error?: boolean) => void }) {
   const r = useMemo(() => salesReport(sales, period), [sales, period]);
+  const basket=useMemo(()=>basketAnalysis(sales,period),[sales,period]);
   const [view, setView] = useState<View>('produtos');
+  const [metric,setMetric]=useState<RankMetric>('revenue');
+  const ranked=useMemo(()=>rankProducts(r.products,metric),[r.products,metric]);
+  const profiles=useMemo(()=>customerProfiles(sales,period),[sales,period]);
   const [abc, setAbc] = useState<'' | 'A' | 'B' | 'C'>('');
   const [sections, setSections] = useState<Sec[]>([...SECTIONS]);
   const [busy, setBusy] = useState(false);
@@ -83,21 +90,21 @@ export function Relatorios({ sales, accounts, period, onExported, notify }: { sa
           <Empty>Nenhuma venda concluída no período escolhido.</Empty>
         ) : view === 'produtos' ? (
           <>
-            <div className="abc-filter" role="group" aria-label="Curva ABC">
+            <label>Classificar por <select value={metric} onChange={e=>{setMetric(e.target.value as RankMetric);setAbc('')}}><option value="revenue">Faturamento</option><option value="margin">Margem bruta</option><option value="volume">Volume vendido (un/kg)</option></select></label><div className="abc-filter" role="group" aria-label="Curva ABC">
               {(['', 'A', 'B', 'C'] as const).map((c) => (
                 <button key={c} className={'chip' + (abc === c ? ' on' : '')} onClick={() => setAbc(c)}>
-                  {c ? 'Classe ' + c + ' (' + r.products.filter((p) => p.abc === c).length + ')' : 'Todos'}
+                  {c ? 'Classe ' + c + ' (' + ranked.filter((p) => p.class === c).length + ')' : 'Todos'}
                 </button>
               ))}
-              <span className="muted">A = 80% da receita, B = próximos 15%, C = últimos 5%.</span>
+              <span className="muted">A = primeiros 80%, B = próximos 15%, C = restantes. Valores nulos ou não positivos não são classificados. Volume compara quantidades em milésimos, não valor financeiro.</span>
             </div>
             <div className="table-wrap">
               <table className="table">
                 <thead><tr><th>ABC</th><th>Produto</th><th>Categoria</th><th className="num">Qtd.</th><th className="num">Receita</th><th className="num">Custo</th><th className="num">Margem</th><th className="num">Margem %</th><th className="num">Part.</th></tr></thead>
                 <tbody>
-                  {r.products.filter((p) => !abc || p.abc === abc).map((p) => (
+                  {ranked.filter((p) => !abc || p.class === abc).map((p) => (
                     <tr key={p.productId}>
-                      <td><span className={'abc abc-' + p.abc}>{p.abc}</span></td>
+                      <td><span className={'abc abc-' + p.class}>{p.class}</span></td>
                       <td>{p.name}</td>
                       <td className="muted">{p.category}</td>
                       <td className="num">{formatQty(p.qtyMilli, p.unit)}</td>
@@ -105,7 +112,7 @@ export function Relatorios({ sales, accounts, period, onExported, notify }: { sa
                       <td className="num">{p.missingCost ? <span className="tag amber" title="Produto sem custo cadastrado">sem custo</span> : formatBRL(p.cost)}</td>
                       <td className="num">{p.margin == null ? '—' : formatBRL(p.margin)}</td>
                       <td className="num">{pct(p.marginPct)}</td>
-                      <td className="num">{pct(p.share)}</td>
+                      <td className="num">{pct(p.metricShare)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -128,6 +135,12 @@ export function Relatorios({ sales, accounts, period, onExported, notify }: { sa
             </tbody>
           </table>
         )}
+      </Section>
+      <Section title="Perfil de consumo por cliente identificado" className="span-3"><p className="muted">Apenas vendas com identificador de cliente registrado. Não une homônimos nem atribui compras antigas somente pelo nome.</p>{profiles.length?<div className="table-wrap"><table className="table"><thead><tr><th>Cliente</th><th>Compras</th><th>Receita</th><th>Ticket</th><th>Intervalo médio</th></tr></thead><tbody>{profiles.slice(0,100).map(p=><tr key={p.id}><td>{p.name} · {p.id.slice(-6)}</td><td>{p.count}</td><td>{formatBRL(p.total)}</td><td>{formatBRL(p.ticket)}</td><td>{p.recurrenceDays===null?'—':p.recurrenceDays+' dias'}</td></tr>)}</tbody></table></div>:<Empty>Sem histórico individual identificado no período.</Empty>}</Section>
+      <Section title="Produtos comprados juntos" className="span-3">
+        <p className="muted">Até 50 produtos mais frequentes e 20 pares presentes em pelo menos dois cupons. Exclui cancelamentos e devoluções integrais. Base: {basket.receipts} cupons.</p>
+        {basket.rows.length?<div className="table-wrap"><table className="table"><thead><tr><th>Produto A</th><th>Produto B</th><th>Cupons juntos</th><th>Participação</th><th>Lift</th></tr></thead><tbody>{basket.rows.map(p=><tr key={JSON.stringify([p.a,p.b])}><td>{p.aName}</td><td>{p.bName}</td><td>{p.count}</td><td>{pct(p.support)}</td><td>{p.lift.toFixed(2)}×</td></tr>)}</tbody></table></div>:<Empty>Sem pares recorrentes no período.</Empty>}
+        <p className="muted">Lift acima de 1 indica associação positiva, não causalidade.</p>
       </Section>
     </div>
   );

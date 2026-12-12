@@ -6,6 +6,7 @@
 // - Ids são TEXT (UUID). Registros financeiros e de venda são imutáveis: correção = novo movimento.
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
+import {useVault,validateVault,migrateVault,encryptSetting,decryptSetting} from './vault.ts';
 import { MIGRATIONS, type Migration } from './migrations/index.ts';
 
 export type Db = DatabaseSync;
@@ -80,6 +81,7 @@ export function pendingMigrations(db: Db, migrations: readonly Migration[] = MIG
 }
 
 export interface OpenOptions {
+  vaultKey?: Buffer;
   /** Chamado antes de aplicar migrations num banco que já tem dados (backup antes da atualização). */
   beforeMigrate?: (db: Db, pending: number[]) => void;
 }
@@ -90,12 +92,14 @@ export function openDb(path: string, opts: OpenOptions = {}): Db {
   try {
     db.exec('PRAGMA busy_timeout=5000');
     if (path !== ':memory:') db.exec('PRAGMA journal_mode=WAL');
-    db.exec('PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF');
+    db.exec('PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF');
     checkIntegrity(db);
+    useVault(db,opts.vaultKey);validateVault(db);
     const pending = pendingMigrations(db);
     const hasData = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
     if (pending.length && hasData) opts.beforeMigrate?.(db, pending);
     migrate(db);
+    if(opts.vaultKey){db.exec('PRAGMA secure_delete=ON');const changed=transaction(db,()=>migrateVault(db));if(changed&&path!==':memory:'){db.exec('PRAGMA wal_checkpoint(TRUNCATE)');}}
     return db;
   } catch (e) {
     db.close();
@@ -137,11 +141,14 @@ export function nextNumber(db: Db, key: string): number {
 
 export function getSetting<T>(db: Db, key: string, fallback: T): T {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-  return row ? (JSON.parse(row.value) as T) : fallback;
+  return row ? (JSON.parse(decryptSetting(db,key,row.value)) as T) : fallback;
 }
 
 export function setSetting(db: Db, key: string, value: unknown): void {
+  const plain=JSON.stringify(value);
+  const previous=db.prepare('SELECT value FROM settings WHERE key=?').get(key);
+  if(previous&&decryptSetting(db,key,String(previous.value))===plain)return;
   db.prepare(
     'INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE settings.value IS NOT excluded.value',
-  ).run(key, JSON.stringify(value));
+  ).run(key, encryptSetting(db,key,plain));
 }

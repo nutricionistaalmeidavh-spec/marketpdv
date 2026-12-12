@@ -87,6 +87,7 @@ export interface CheckoutResult {
   deferred: number;
   fiado: { customerId: string; due: string } | null;
   cardPlan: CardPlanResult | null;
+  acquirer?:string;
 }
 
 export function checkout(total: number, fees: Partial<FeeConfig>, req: CheckoutRequest): CheckoutResult {

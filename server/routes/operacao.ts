@@ -1,3 +1,5 @@
+import {customerHistory} from '../modules/relatorios/customers.ts';
+import {can} from '../permissions.ts';
 // Leituras P1: turno atual, catálogo, estoque/alertas, compras, promoções e clientes.
 import { registerRoute } from '../routes.ts';
 import { AppError } from '../errors.ts';
@@ -73,3 +75,5 @@ registerRoute({
     return { customers: repo.loadCustomers(db).map((c) => ({ ...c, balance: openBalance(rs, c.id) })) };
   },
 });
+
+registerRoute({method:'GET',path:'/api/customers/history',permission:'reports',handler:({db,user,url})=>{if(!can(user,'customers'))throw new AppError(403,'Sem permissão para consultar clientes');return customerHistory(db,url.searchParams.get('id')??'',Number(url.searchParams.get('before')??Number.MAX_SAFE_INTEGER));}});

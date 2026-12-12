@@ -1,5 +1,5 @@
 import {spawn} from 'node:child_process';
-import {mkdtempSync,rmSync,mkdirSync} from 'node:fs';
+import {mkdtempSync,rmSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -86,6 +86,44 @@ try{
  await page.getByRole('img',{name:'Código de barras 4006381333931'}).waitFor();
  mkdirSync('artifacts',{recursive:true});await page.screenshot({path:'artifacts/etiquetas.png'});
  await page.goto(base+'/#/gestao/backups');await page.getByRole('button',{name:'Criar backup agora'}).click();await page.getByText('Backup criado e verificado.').waitFor();await page.getByRole('button',{name:'Verificar e restaurar'}).first().click();await page.getByRole('dialog',{name:'Restaurar backup'}).waitFor();assert.equal(await page.getByRole('button',{name:'Restaurar banco'}).isDisabled(),true);await page.screenshot({path:'artifacts/backup.png'});await page.getByRole('button',{name:'Voltar',exact:true}).click();
+ // Backup protegido e diagnóstico em telas reais, sem modificar o banco.
+ await page.getByLabel('Proteger novo backup manual por senha').check();
+ await page.getByLabel('Senha (mínimo 12 caracteres)').fill('senha-backup-e2e-2026');
+ await page.getByRole('button',{name:'Criar backup agora'}).click();
+ await page.getByText('Backup criado e verificado.').waitFor();
+ await page.getByRole('row').filter({hasText:'Protegido'}).first().getByRole('button',{name:'Verificar e restaurar'}).click();
+ await page.getByLabel('Senha do backup').fill('senha-incorreta-2026');
+ await page.getByRole('button',{name:'Conferir integridade'}).click();
+ await page.getByRole('dialog',{name:'Conferir backup'}).getByRole('alert').waitFor();
+ await page.getByLabel('Senha do backup').fill('senha-backup-e2e-2026');
+ await page.getByRole('button',{name:'Conferir integridade'}).click();
+ await page.getByRole('dialog',{name:'Restaurar backup'}).waitFor();
+ await page.screenshot({path:'artifacts/backup-protegido.png'});
+ await page.getByRole('button',{name:'Voltar',exact:true}).click();
+ await page.goto(base+'/#/gestao/diagnostico');await page.getByText('SQLite: integridade OK').waitFor();await page.screenshot({path:'artifacts/diagnostico.png'});
+ await page.goto(base+'/#/gestao/monitor');await page.getByRole('heading',{name:'Giro, demanda e ruptura'}).waitFor();await page.screenshot({path:'artifacts/alertas.png'});
+ await page.goto(base+'/#/gestao/promocoes');await page.getByLabel('Tipo',{exact:true}).selectOption('kit');await page.getByLabel('Nome da promoção').fill('Combo teste');await page.getByLabel('Produto 1',{exact:true}).selectOption('arroz');await page.getByLabel('Produto 2',{exact:true}).selectOption('feijao');await page.getByLabel('Preço promocional (R$)').fill('15');await page.getByRole('button',{name:'Salvar',exact:true}).click();await page.getByText('Combo teste',{exact:true}).waitFor();await page.screenshot({path:'artifacts/combo.png'});
+ // Inspeção automatizada de todas as páginas de gestão no build real.
+ await cmd('customer.save',{id:'audit-client',name:'Cliente auditoria',cpf:'',phone:'',addresses:[],creditLimit:0,active:true});
+ await cmd('finance.bankSave',{id:'audit-bank',name:'Conta de auditoria',opening:50000});
+ await cmd('finance.accountCreate',{kind:'pagar',category:'operacional',name:'Energia elétrica',amount:12800,due:new Date().toISOString().slice(0,10)});
+ const tabs=[['painel','Painel'],['contas','Contas'],['conciliacao','Conciliação'],['dre','DRE'],['relatorios','Relatórios'],['licenca','Licença'],['vendas','Vendas / estorno'],['produtos','Produtos'],['estoque','Estoque'],['clientes','Clientes'],['compras','Compras'],['promocoes','Promoções'],['sugestao','Sugestão de compras'],['comissoes','Comissões'],['assistente','Assistente'],['dispositivos','Rede e dispositivos'],['configuracoes','Configurações'],['backups','Backup e restauração'],['diagnostico','Diagnóstico'],['monitor','Alertas e fechamento']];
+ const uiAudit=[];
+ for(const [width,height] of [[1440,900],[1024,640]]){
+  await page.setViewportSize({width,height});
+  for(const [tab,title] of tabs){
+   await page.goto(base+'/#/gestao/'+tab);
+   await page.getByRole('heading',{level:1,name:title,exact:true}).waitFor();
+   await page.waitForLoadState('networkidle');
+   const check=await page.evaluate(()=>({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,main:!!document.querySelector('main.g-main'),sections:document.querySelectorAll('main section').length}));
+   assert.ok(check.main,tab+' deve renderizar o conteúdo de Gestão');
+   assert.ok(check.scroll<=check.width+2,tab+' ultrapassou largura da janela');
+   uiAudit.push({tab,width,height,...check});
+   await page.screenshot({path:'artifacts/gestao-'+width+'-'+tab+'.png'});
+  }
+ }
+ writeFileSync('artifacts/ui-audit.json',JSON.stringify(uiAudit,null,2));
+ console.log('UI_AUDIT '+JSON.stringify({views:tabs.length,checks:uiAudit.length,viewportSizes:[1440,1024]}));
  assert.deepEqual(errors,[],'nenhum erro de execução no browser');
  console.log('E2E: venda, resposta perdida, recuperação, devolução e etiqueta OK');
 }finally{await browser?.close();server.kill();await new Promise(r=>setTimeout(r,300));rmSync(dir,{recursive:true,force:true});}

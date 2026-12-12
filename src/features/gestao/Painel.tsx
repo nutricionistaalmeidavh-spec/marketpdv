@@ -84,7 +84,7 @@ export function Painel({ sales, accounts, period, today, go }: { sales: SaleReco
           <>
             <p className="big-number">{formatBRL(next30.reduce((n, d) => n + d.net, 0))}<small> líquidos previstos</small></p>
             <Bars label="Recebimentos de cartão por dia" height={90} data={next30.map((d) => ({ key: d.date, label: formatDateBR(d.date).slice(0, 5), value: d.net }))} />
-            <p className="muted">Previsão contratual (débito D+1, crédito a cada 30 dias), já sem as taxas.</p>
+            <p className="muted">Estimativa contratual conforme taxas e prazos gravados na venda. Para vendas antigas sem configuração: débito D+1, crédito mensal, sem taxa conhecida.</p>
           </>
         ) : (
           <Empty>Nenhum recebimento de cartão previsto.</Empty>

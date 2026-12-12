@@ -1,3 +1,5 @@
+import {vaultKeyOf} from './vault.ts';
+import {runDailyClosings} from './modules/operacao/monitor.ts';
 // Servidor local (node:http) em 127.0.0.1. Só aceita conexões do próprio computador; o acesso pela
 // rede (P3) vai ganhar um listener próprio com HTTPS e pareamento.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -282,10 +284,12 @@ export function createLocalServer(opts: LocalServerOptions): Server {
         console.error('[marketpdv] backup automático falhou', e);
       }
     };
+    const runDaily=()=>{try{runDailyClosings(db,now());}catch(e){console.error('[marketpdv] fechamento diário falhou',e);}};
     const every = opts.autoBackupEveryMs ?? 3600_000;
     if (every > 0) {
-      setImmediate(runAuto);
-      const timer = setInterval(runAuto, every);
+      const job=()=>{runAuto();runDaily();};
+      setImmediate(job);
+      const timer = setInterval(job, every);
       timer.unref();
       server.on('close', () => clearInterval(timer));
     }
@@ -305,8 +309,9 @@ export function createLocalServer(opts: LocalServerOptions): Server {
       method: 'POST',
       path: '/api/backups',
       permission: 'backup',
-      handler: ({ user }) => {
-        const m = createBackup(db, dir, 'manual', now());
+      handler: ({ user,body }) => {
+        const password=body&&typeof body==='object'&&'password' in body?body.password:undefined;
+        const m = createBackup(db, dir, 'manual', now(),password);
         audit(db, { action: 'backup.create', userId: user!.id, userName: user!.name, entity: m.name, at: now() });
         return { backup: m };
       },
@@ -316,7 +321,7 @@ export function createLocalServer(opts: LocalServerOptions): Server {
       method: 'POST',
       path: '/api/backups/preview',
       permission: 'backup',
-      handler: ({ body }) => ({ preview: inspectBackup(dir, field(body, 'name')) }),
+      handler: ({ body }) => ({ preview: inspectBackup(dir, field(body, 'name'),body&&typeof body==='object'&&'password' in body?body.password:undefined,vaultKeyOf(db)) }),
     });
 
     add({
@@ -330,11 +335,12 @@ export function createLocalServer(opts: LocalServerOptions): Server {
         if(db.prepare("SELECT 1 FROM checkout_pix WHERE sale_id IS NULL AND status NOT IN ('cancelado') LIMIT 1").get()||db.prepare("SELECT 1 FROM checkout_point WHERE sale_id IS NULL AND status NOT IN ('failed','canceled','expired','refunded') LIMIT 1").get())throw new AppError(409,'Resolva pagamentos pendentes antes de restaurar.');
         if(db.prepare("SELECT 1 FROM print_jobs WHERE status IN ('pendente','enviando','incerto') LIMIT 1").get())throw new AppError(409,'Resolva impressões pendentes antes de restaurar.');
         const who = ctx.user!;
+        const vaultKey=vaultKeyOf(db);
         let out: ReturnType<typeof restoreBackup>;
         try {
-          out = restoreBackup({ db, dbPath, dir, name: field(ctx.body, 'name'), now: now() });
+          out = restoreBackup({ db, dbPath, dir, name: field(ctx.body, 'name'), now: now(),password:ctx.body&&typeof ctx.body==='object'&&'password' in ctx.body?ctx.body.password:undefined });
         } catch (e) {
-          if (!db.isOpen) opts.onDbReplaced?.((db = openDb(dbPath)));
+          if (!db.isOpen) {db=openDb(dbPath,{vaultKey});opts.onDbReplaced?.(db);}
           throw e;
         }
         db = out.db;

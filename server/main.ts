@@ -2,6 +2,7 @@
 import {makePrintWorker} from './modules/peripherals/runtime.ts';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import {loadOrCreateVaultKey} from './vault.ts';
 import { openDb } from './db.ts';
 import { createLocalServer, listen } from './http.ts';
 import { backupBeforeMigrate, backupDirOf } from './backup.ts';
@@ -12,7 +13,8 @@ const dataDir = resolve(process.env.MARKETPDV_DATA || 'data');
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const dbPath = join(dataDir, 'marketpdv.db');
 // Atualização com migrations novas: guarda uma cópia antes de mexer no esquema.
-const db = openDb(dbPath, { beforeMigrate: backupBeforeMigrate(backupDirOf(dataDir)) });
+const vaultKey=loadOrCreateVaultKey(resolve(process.env.MARKETPDV_VAULT_KEY_FILE||join(dataDir,'vault.key')),dbPath);
+const db = openDb(dbPath, { vaultKey,beforeMigrate: backupBeforeMigrate(backupDirOf(dataDir)) });
 // MARKETPDV_STATIC (app instalado): também serve a tela de dist/.
 let currentDb = db;
 let printing=false;

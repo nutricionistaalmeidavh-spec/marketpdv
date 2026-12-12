@@ -77,7 +77,7 @@ export function Conciliacao({ state, mutate }: { state: BankState; mutate: Mutat
                   <td>{formatDateBR(e.date)}</td>
                   <td>{e.description}</td>
                   <td className={'num ' + (e.amount < 0 ? 'neg' : 'pos')}>{formatBRL(e.amount)}</td>
-                  <td>{e.status === 'conciliado' ? <span className="tag green">{state.accounts.find((a) => a.id === e.accountId)?.name ?? 'Conciliado'}</span> : <span className="tag">{e.note}</span>}</td>
+                  <td>{e.status === 'conciliado' ? <span className="tag green">{state.accounts.find((a) => a.id === e.accountId)?.name ?? e.note ?? 'Conciliado'}</span> : <span className="tag">{e.note}</span>}</td>
                 </tr>
               ))}
             </tbody>
