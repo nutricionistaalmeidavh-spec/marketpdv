@@ -161,7 +161,7 @@ export default function GestaoApp() {
               <HelpCircle size={18} />
             </button>
           )}
-          <a className="btn" href={isDemo() ? './?demo=1' : './'}><ArrowLeft size={15} />Voltar ao caixa</a>
+          <a className="btn" href={isDemo() ? './?demo=1' : location.pathname}><ArrowLeft size={15} />Voltar ao caixa</a>
         </div>
       </header>
 

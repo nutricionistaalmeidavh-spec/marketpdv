@@ -16,7 +16,7 @@ export function MovelApp() {
 
   const loadMe = useCallback(async () => {
     try {
-      setMe(await api.me());
+      const current=await api.me();if(current.device.role==='caixa'){location.assign('/caixa');return;}setMe(current);
       setFatal(null);
     } catch (e) {
       if ((e as ApiError).status === 401) {
@@ -37,7 +37,7 @@ export function MovelApp() {
       token,
       onStatus: (s) => {
         setStatus(s);
-        if (s === 'online') void queue.flush();
+        if (s === 'online') void queue.flush().catch(e=>setFatal('Contagens pendentes: '+e.message));
         if (s === 'revogado') {
           setToken(null);
           setTok(null);

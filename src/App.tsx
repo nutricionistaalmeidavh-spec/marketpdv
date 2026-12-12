@@ -15,7 +15,8 @@ import type { CategoryId, PaymentMethod, Sale, Product } from './domain/types.ts
 import { CategoryIcon, ProductArt } from './components/ProductArt.tsx';
 import { Modal } from './components/Modal.tsx';
 import { useSession } from './auth/AuthGate.tsx';
-import { api, ApiError, command, newCommandId } from './api/client.ts';
+import {connectRealtime} from './features/rede/realtime-client.ts';
+import { api, ApiError, command, newCommandId,isLanCash,lanToken } from './api/client.ts';
 import { PaymentDialog } from './features/payments/PaymentDialog.tsx';
 import { loadPaymentSettings, type PaymentSettings } from './features/payments/settings.ts';
 import type { CheckoutResult } from './features/payments/checkout.ts';
@@ -105,7 +106,7 @@ export default function App() {
       setRealCatalog(p.products);setRealCustomers(c.customers.filter(x=>x.active));setPromotions(promo.promotions);setSettings(s=>({...s,pix:config.pix}));setReady(true);
     } catch(e) {setReady(false);setToast((e as Error).message);}
   },[session.online]);
-  useEffect(()=>{void reload();const t=setInterval(()=>void reload(),10000);return()=>clearInterval(t);},[reload]);
+  useEffect(()=>{if(!session.online)return;void reload();const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:()=>void reload()});const t=setInterval(()=>void reload(),30000);return()=>{rt.stop();clearInterval(t);}},[reload,session.online]);
   const PRODUCTS = useMemo<Product[]>(()=>session.online?realCatalog.filter(p=>p.active).map((p,i)=>({id:p.id,ean:p.eans[0]??'',eans:p.eans,code:p.code,name:p.name,detail:p.detail,category:p.category,price:p.price,unit:p.unit,salesRank:i})):DEMO_PRODUCTS,[session.online,realCatalog]);
   const CATALOG_BY_ID = useMemo(()=>new Map(PRODUCTS.map(p=>[p.id,p])),[PRODUCTS]);
   const CATEGORIES = useMemo(()=>session.online?[...new Set(PRODUCTS.map(p=>p.category))].sort().map(id=>({id,label:DEMO_CATEGORIES.find(c=>c.id===id)?.label??id})):DEMO_CATEGORIES,[session.online,PRODUCTS]);

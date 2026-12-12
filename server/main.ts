@@ -23,7 +23,7 @@ console.log(`MarketPDV servidor local em http://127.0.0.1:${port} (dados: ${data
 const lan = lanConfig(db);
 let lanServer: ReturnType<typeof createLanServer> | null = null;
 if (lan.enabled && lan.cert && lan.key) {
-  lanServer = createLanServer({ db: () => currentDb, tls: { cert: lan.cert, key: lan.key }, staticDir: resolve('dist') });
+  lanServer = createLanServer({ db: () => currentDb, tls: { cert: lan.cert, key: lan.key }, staticDir: process.env.MARKETPDV_STATIC || resolve('dist') });
   const lanPort = await listenLan(lanServer.server, lan.port);
   console.log(`Rede local ligada em https://<ip-da-loja>:${lanPort}`);
 }
