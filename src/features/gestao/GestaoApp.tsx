@@ -41,8 +41,9 @@ const TABS = [
   {id:'configuracoes',label:'Configurações',icon:LayoutDashboard},
   {id:'backups',label:'Backup e restauração',icon:FileText},
   {id:'diagnostico',label:'Diagnóstico',icon:HelpCircle},
+  {id:'monitor',label:'Alertas e fechamento',icon:HelpCircle},
 ] as const;
-const permissions:Record<string,string>={painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',vendas:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings',backups:'backup',diagnostico:'settings'};
+const permissions:Record<string,string>={painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',vendas:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings',backups:'backup',diagnostico:'settings',monitor:'reports'};
 type Tab = (typeof TABS)[number]['id'];
 
 const USER = 'local';
@@ -176,7 +177,7 @@ export default function GestaoApp() {
       </header>
 
       <main className="g-main">
-        {online&&<nav className="op-nav" aria-label="Operação">{[['Operação',['vendas','produtos','estoque','clientes','compras','promocoes']],['Análise',['sugestao','comissoes','assistente']],['Administração',['dispositivos','configuracoes','backups','diagnostico']]].map(([name,ids])=>{const tabs=TABS.slice(6).filter(t=>(ids as string[]).includes(t.id)&&perms.has(permissions[t.id]));return tabs.length?<div className="op-nav-group" key={name as string}><button type="button" className="op-nav-toggle" aria-expanded={!collapsed[name as string]} onClick={()=>setCollapsed(c=>({...c,[name as string]:!c[name as string]}))}>{name}{collapsed[name as string]?' +':' −'}</button>{!collapsed[name as string]&&<div>{tabs.map(t=><button key={t.id} aria-current={tab===t.id?'page':undefined} className={tab===t.id?'btn active':'btn'} onClick={()=>go(t.id)}>{t.label}</button>)}</div>}</div>:null;})}</nav>}
+        {online&&<nav className="op-nav" aria-label="Operação">{[['Operação',['vendas','produtos','estoque','clientes','compras','promocoes']],['Análise',['sugestao','comissoes','assistente','monitor']],['Administração',['dispositivos','configuracoes','backups','diagnostico']]].map(([name,ids])=>{const tabs=TABS.slice(6).filter(t=>(ids as string[]).includes(t.id)&&perms.has(permissions[t.id]));return tabs.length?<div className="op-nav-group" key={name as string}><button type="button" className="op-nav-toggle" aria-expanded={!collapsed[name as string]} onClick={()=>setCollapsed(c=>({...c,[name as string]:!c[name as string]}))}>{name}{collapsed[name as string]?' +':' −'}</button>{!collapsed[name as string]&&<div>{tabs.map(t=><button key={t.id} aria-current={tab===t.id?'page':undefined} className={tab===t.id?'btn active':'btn'} onClick={()=>go(t.id)}>{t.label}</button>)}</div>}</div>:null;})}</nav>}
         <div className="g-head">
           <h1>{current.label}</h1>
           {showPeriod && (

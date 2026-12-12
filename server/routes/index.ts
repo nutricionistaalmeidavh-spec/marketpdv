@@ -6,3 +6,5 @@ import './financeiro.ts';
 import './peripherals.ts';
 
 import './diagnostics.ts';
+
+import './monitor.ts';

@@ -1,3 +1,4 @@
+import {runDailyClosings} from './modules/operacao/monitor.ts';
 // Servidor local (node:http) em 127.0.0.1. Só aceita conexões do próprio computador; o acesso pela
 // rede (P3) vai ganhar um listener próprio com HTTPS e pareamento.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -282,10 +283,12 @@ export function createLocalServer(opts: LocalServerOptions): Server {
         console.error('[marketpdv] backup automático falhou', e);
       }
     };
+    const runDaily=()=>{try{runDailyClosings(db,now());}catch(e){console.error('[marketpdv] fechamento diário falhou',e);}};
     const every = opts.autoBackupEveryMs ?? 3600_000;
     if (every > 0) {
-      setImmediate(runAuto);
-      const timer = setInterval(runAuto, every);
+      const job=()=>{runAuto();runDaily();};
+      setImmediate(job);
+      const timer = setInterval(job, every);
       timer.unref();
       server.on('close', () => clearInterval(timer));
     }

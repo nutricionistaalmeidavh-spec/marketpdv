@@ -1,7 +1,7 @@
 import {Section} from './ui.tsx';
 import {useResource} from './operation-ui.tsx';
 type Report={format:number,at:string,database:{schema:number,integrity:boolean,journal:string,synchronous:number},operations:Record<string,number>};
-const labels:Record<string,string>={openShifts:'Caixas abertos',pixUnresolved:'Pix não conciliados',pointUnresolved:'Point não conciliados',printPending:'Impressões pendentes',printUncertain:'Impressões incertas',pairedDevices:'Dispositivos pareados',printers:'Impressoras cadastradas'};
+const labels:Record<string,string>={saleTotalsMismatch:'Vendas com totais divergentes',cashMismatch:'Divergências de pagamentos e caixa',saleStockMismatch:'Divergências de venda e estoque',stockBalanceMismatch:'Saldos de estoque divergentes',receivableLinkMismatch:'Vínculos financeiros de fiado divergentes',excessiveSettlements:'Contas com baixas acima do valor',excessiveReturns:'Devoluções acima da venda',openShifts:'Caixas abertos',pixUnresolved:'Pix não conciliados',pointUnresolved:'Point não conciliados',printPending:'Impressões pendentes',printUncertain:'Impressões incertas',pairedDevices:'Dispositivos pareados',printers:'Impressoras cadastradas'};
 export function Diagnostics(){
  const a=useResource<Report>('/api/diagnostico'),v=a.value;
  function download(){if(!v)return;const url=URL.createObjectURL(new Blob([JSON.stringify(v,null,2)],{type:'application/json'}));const link=document.createElement('a');link.href=url;link.download='marketpdv-diagnostico.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}

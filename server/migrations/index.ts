@@ -18,10 +18,11 @@ import exchanges from './0440_exchanges.ts';
 import point from './0450_point.ts';
 import stockBalance from './0460_stock_balance.ts';
 import cardSnapshot from './0470_card_snapshot.ts';
+import dailyClosing from './0480_daily_closings.ts';
 export interface Migration {
   version: number;
   name: string;
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix, exchanges, point, stockBalance, cardSnapshot];
+export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix, exchanges, point, stockBalance, cardSnapshot, dailyClosing];
