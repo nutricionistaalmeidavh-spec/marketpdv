@@ -25,6 +25,7 @@ const TABS = [
   { id: 'dre', label: 'DRE', icon: FileText },
   { id: 'relatorios', label: 'Relatórios', icon: ChartNoAxesColumn },
   { id: 'licenca', label: 'Licença', icon: BadgeCheck },
+  {id:'vendas',label:'Vendas / estorno',icon:FileText},
   {id:'produtos',label:'Produtos',icon:ShoppingBasket},
   {id:'estoque',label:'Estoque',icon:ShoppingBasket},
   {id:'clientes',label:'Clientes',icon:Wallet},
@@ -36,7 +37,7 @@ const TABS = [
   {id:'dispositivos',label:'Rede e dispositivos',icon:LayoutDashboard},
   {id:'configuracoes',label:'Configurações',icon:LayoutDashboard},
 ] as const;
-const permissions:Record<string,string>={painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings'};
+const permissions:Record<string,string>={painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',vendas:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings'};
 type Tab = (typeof TABS)[number]['id'];
 
 const USER = 'local';

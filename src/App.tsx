@@ -113,6 +113,7 @@ export default function App() {
   // Um commandId por venda em pagamento: repetir após falha de rede não duplica a venda.
   const saleCommandId = useRef<{ number: number; id: string } | null>(null);
   const finalizing = useRef(false);
+  const [recovering,setRecovering]=useState(false);
   const { sale, suspended, lastReceipt } = state;
   const customers = session.online?['Consumidor final',...realCustomers.map(c=>c.name)]:state.customers;
 
@@ -133,6 +134,24 @@ export default function App() {
   );
   const [now, setNow] = useState(() => new Date());
   const paymentSettings = settings;
+  const recoverPending=useCallback(async()=>{
+    if(!session.online)return;
+    const pendingKey=storageKey+':pending';
+    let pending:{id:string,number:number}|null=null;
+    try{pending=JSON.parse(localStorage.getItem(pendingKey)??'null');}catch{return;}
+    if(!pending)return;
+    setRecovering(true);
+    try{
+      const {sale:done}=await api.get<{sale:null|{number:number,customer:string|null,subtotal:number,discount:number,total:number,paid:number,change:number,createdAt:number,items:{productId:string,name:string,ean:string|null,unitPrice:number,qty:number}[],payments:{method:PaymentMethod,amount:number}[]}}>('/api/sales/by-command?id='+encodeURIComponent(pending.id));
+      if(done){
+        const r:Receipt={sale:{number:done.number,customer:done.customer??'Consumidor final',lines:done.items.map(i=>({productId:i.productId,qty:i.qty/1000})),discount:{kind:'value',cents:done.discount}},products:done.items.map(i=>({id:i.productId,name:i.name,detail:'',ean:i.ean??'',price:i.unitPrice,category:'',salesRank:0})),method:done.payments[0]?.method??'dinheiro',payments:done.payments,subtotal:done.subtotal,discount:done.discount,total:done.total,received:done.paid,change:done.change,at:new Date(done.createdAt).toISOString()};
+        setState(st=>{const next={...st,sale:st.sale.number===pending!.number?newSale(Math.max(st.nextNumber,done.number+1)):st.sale,suspended:st.suspended.filter(x=>x.number!==pending!.number),nextNumber:Math.max(st.nextNumber+1,done.number+2),lastReceipt:r};localStorage.setItem(storageKey,JSON.stringify(next));localStorage.removeItem(pendingKey);return next;});saleCommandId.current=null;
+        setToast('Venda recuperada do servidor; não é necessário cobrar novamente.');
+      }else{saleCommandId.current=pending;setToast('Venda pendente ainda não registrada. Confira o pagamento antes de finalizar.');}
+    }catch(e){setToast('Não foi possível conferir venda pendente: '+(e as Error).message);return;}
+    setRecovering(false);
+  },[session.online,storageKey]);
+  useEffect(()=>{void recoverPending()},[recoverPending]);
   const cash = useShift(session.online);
   /** Com servidor local, vender exige turno aberto. */
   const needsShift = session.online && cash.info !== null && cash.info.shift === null;
@@ -287,7 +306,7 @@ export default function App() {
           discount: totals.discount,
           // Dinheiro vai com o valor entregue (o servidor calcula o troco); cartão/Pix/fiado pelo valor base.
           payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base })),
-          fiado: pay.fiado,
+          fiado: pay.fiado?{...pay.fiado,customerId:realCustomers.find(c=>c.name===pay.fiado?.customerId)?.id??pay.fiado.customerId}:null,
           ...(approval ? { approval } : {}),
         },
         saleCommandId.current.id,
@@ -309,7 +328,7 @@ export default function App() {
   }
 
   async function finalize(pay: CheckoutResult): Promise<boolean> {
-    if(finalizing.current)return false;
+    if(finalizing.current||recovering)return false;
     finalizing.current=true;
     try {
     const received = pay.payments.reduce((n, p) => n + (p.method === 'dinheiro' ? pay.cashReceived : p.amount), 0);
@@ -381,6 +400,7 @@ export default function App() {
 
   return (
     <div className="app">
+      {recovering&&<div role="alert" className="toast error">Conferindo venda pendente. <button className="btn" onClick={()=>void recoverPending()}>Tentar novamente</button></div>}
       {/* ===== Barra superior ===== */}
       <header className="topbar">
         <div className="brand">

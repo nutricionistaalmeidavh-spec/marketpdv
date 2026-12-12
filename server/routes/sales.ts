@@ -25,3 +25,9 @@ registerRoute({
     return { sale };
   },
 });
+
+registerRoute({method:'GET',path:'/api/sales/by-command',permission:'sale',handler:({db,user,url})=>{
+  const key=url.searchParams.get('id')??'';if(!/^[a-f0-9-]{36}$/i.test(key))throw new AppError(400,'Chave inválida');
+  const r=db.prepare('SELECT id FROM sales WHERE command_id=? AND operator_id=?').get(key,user!.id) as {id:string}|undefined;
+  return {sale:r?getSale(db,{id:r.id}):null};
+}});
