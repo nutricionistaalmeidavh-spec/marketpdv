@@ -11,6 +11,8 @@ export interface PaymentSettings {
   pix: PixConfig | null;
   pixDynamic?: boolean;
   point?:boolean;
+  acquirers?:string[];
+  defaultAcquirer?:string;
   fees: FeeConfig;
   applyFees: boolean;
   fiadoDays: number;

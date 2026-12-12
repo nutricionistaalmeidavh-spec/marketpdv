@@ -7,3 +7,5 @@ import './diferenciais.ts';
 import './financeiro.ts';
 import './peripherals.ts';
 import './returns.ts';
+
+import '../modules/pagamentos/card-payouts.ts';

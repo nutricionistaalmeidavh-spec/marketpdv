@@ -37,6 +37,7 @@ export function PaymentDialog({ checkoutId,total, initialMethod, customer, setti
   const [busy, setBusy] = useState(false);
   const [pixConfirmed,setPixConfirmed]=useState(0);
   const [charge,setCharge]=useState<number|null>(null);
+  const [acquirer,setAcquirer]=useState(settings.defaultAcquirer??'');
   const [cardConfirmed,setCardConfirmed]=useState(false);
   const [pointPaid,setPointPaid]=useState<{amountCents:number,method:string,installments:number}|null>(null);
 
@@ -101,7 +102,7 @@ export function PaymentDialog({ checkoutId,total, initialMethod, customer, setti
   async function confirm() {
     if (!ok || busy || (pixAmount>0 && pixConfirmed!==pixAmount && settings.pix) || !cardOk) return;
     setBusy(true);
-    try{await onConfirm(ok);}finally{setBusy(false);}
+    try{await onConfirm({...ok,...(cards.length&&!settings.point&&acquirer?{acquirer}:{})});}finally{setBusy(false);}
   }
 
   return (
@@ -188,6 +189,7 @@ export function PaymentDialog({ checkoutId,total, initialMethod, customer, setti
       {pixAmount>0&&settings.pix&&!settings.pixDynamic&&<><PixQr config={settings.pix} amount={pixAmount}/><label><input type="checkbox" checked={pixConfirmed===pixAmount} onChange={e=>setPixConfirmed(e.target.checked?pixAmount:0)}/> Conferi o Pix no banco</label></>}
       {pixAmount > 0 && !settings.pix && <p className="field-error">Cadastre a chave Pix da loja em Configurações.</p>}
 
+      {cards.length>0&&!settings.point&&!!settings.acquirers?.length&&<label>Adquirente<select aria-label="Adquirente" value={acquirer} onChange={e=>{setAcquirer(e.target.value);setCardConfirmed(false)}}>{settings.acquirers.map(a=><option key={a} value={a}>{a}</option>)}</select></label>}
       {cards.length>0&&!settings.point&&<label><input type="checkbox" checked={cardConfirmed} onChange={e=>setCardConfirmed(e.target.checked)}/> Conferi a aprovação na maquininha</label>}
       {settings.point&&card&&checkoutId&&<PointPayment id={checkoutId} amount={card.amount} method={card.method as 'credito'|'debito'} installments={card.method==='credito'?installments:1} onApproved={setPointPaid}/>}
       {settings.point&&cards.length>1&&<p role="alert">Point aceita uma modalidade de cartão por venda; combine com dinheiro/Pix/fiado.</p>}

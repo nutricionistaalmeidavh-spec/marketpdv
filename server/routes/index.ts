@@ -8,3 +8,5 @@ import './peripherals.ts';
 import './diagnostics.ts';
 
 import './monitor.ts';
+
+import './card-payouts.ts';

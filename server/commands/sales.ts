@@ -27,7 +27,7 @@ export interface SaleInput {
   sellerId: string | null;
   items: { productId: string; ean: string | null; name: string; unitPrice: number; qty: number }[];
   discount: number;
-  payments: { method: string; amount: number; installments?:number }[];
+  payments: { method: string; amount: number; installments?:number;acquirer?:string }[];
   /** Obrigatório quando há pagamento em fiado: cliente cadastrado (id ou nome) e vencimento. */
   fiado: { customerId: string; due: string } | null;
 }
@@ -55,7 +55,8 @@ export function parseSale(v: unknown): SaleInput {
     check(typeof p.method === 'string' && PAYMENT_METHODS.has(p.method), 'Forma de pagamento inválida');
     check(int(p.amount, 1), 'Valor de pagamento inválido');
     check(p.installments===undefined||(p.method==='credito'&&int(p.installments,1,12))||(p.method==='debito'&&p.installments===1),'Parcelamento inválido');
-    return { method: p.method, amount: p.amount as number, installments:p.installments as number|undefined };
+    check(p.acquirer===undefined||(['credito','debito'].includes(p.method)&&typeof p.acquirer==='string'&&p.acquirer.length>0&&p.acquirer.length<=80),'Adquirente inválida');
+    return { method: p.method, amount: p.amount as number, installments:p.installments as number|undefined,acquirer:p.acquirer as string|undefined };
   });
   const customer = typeof d.customer === 'string' && d.customer.trim() ? d.customer.trim().slice(0, 120) : null;
   check(d.customerId==null||(typeof d.customerId==='string'&&d.customerId.length>0&&d.customerId.length<=64),'Cliente inválido');

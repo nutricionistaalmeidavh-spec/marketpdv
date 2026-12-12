@@ -117,7 +117,7 @@ export default function App() {
           batch.has('products')&&api.get<{products:CatalogProduct[]}>('/api/products').then(p=>setRealCatalog(old=>reconcileCatalog(old,p.products))),
           batch.has('customers')&&api.get<{customers:Customer[]}>('/api/customers').then(c=>setRealCustomers(old=>sameData(old,c.customers.filter(x=>x.active)))).catch(e=>{if(e instanceof ApiError&&e.status===403)setRealCustomers(old=>old.length?[]:old);else throw e;}),
           batch.has('promotions')&&api.get<{promotions:PromoRule[]}>('/api/promotions').then(p=>setPromotions(old=>sameData(old,p.promotions))),
-          batch.has('settings')&&api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean}>('/api/checkout-settings').then(config=>setSettings(old=>sameData(old,{...old,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point})))
+          batch.has('settings')&&api.get<{pix:PaymentSettings['pix'],pixDynamic?:boolean,point?:boolean,acquirers?:string[],defaultAcquirer?:string}>('/api/checkout-settings').then(config=>setSettings(old=>sameData(old,{...old,pix:config.pix,pixDynamic:config.pixDynamic,point:config.point,acquirers:config.acquirers,defaultAcquirer:config.defaultAcquirer})))
         ]);
         const failure=results.find(r=>r.status==='rejected');if(failure?.status==='rejected')throw failure.reason;
       }
@@ -336,7 +336,7 @@ export default function App() {
           items,
           discount: totals.discount,
           // Dinheiro vai com o valor entregue (o servidor calcula o troco); cartão/Pix/fiado pelo valor base.
-          payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base, ...(p.method==='credito'?{installments:pay.cardPlan?.installments??1}: {}) })),
+          payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base, ...(p.method==='credito'?{installments:pay.cardPlan?.installments??1}: {}), ...(['credito','debito'].includes(p.method)&&pay.acquirer?{acquirer:pay.acquirer}:{}) })),
           fiado: pay.fiado?{...pay.fiado,customerId:sale.customerId??pay.fiado.customerId}:null,
           ...(approval ? { approval } : {}),
         },

@@ -20,10 +20,11 @@ import stockBalance from './0460_stock_balance.ts';
 import cardSnapshot from './0470_card_snapshot.ts';
 import dailyClosing from './0480_daily_closings.ts';
 import customerHistory from './0490_customer_history.ts';
+import cardPayouts from './0500_card_payouts.ts';
 export interface Migration {
   version: number;
   name: string;
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix, exchanges, point, stockBalance, cardSnapshot, dailyClosing, customerHistory];
+export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix, exchanges, point, stockBalance, cardSnapshot, dailyClosing, customerHistory, cardPayouts];

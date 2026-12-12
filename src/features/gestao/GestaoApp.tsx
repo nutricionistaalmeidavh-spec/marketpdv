@@ -10,6 +10,7 @@ import { buildDre } from '../financeiro/dre.ts';
 import type { BankState } from '../financeiro/ofx.ts';
 import { Onboarding } from '../onboarding/Onboarding.tsx';
 import { Contas, type Mutate } from './Contas.tsx';
+import {CardPayouts} from './CardPayouts.tsx';
 import { Conciliacao } from './Conciliacao.tsx';
 import { Licenca } from './Licenca.tsx';
 import { Painel } from './Painel.tsx';
@@ -202,7 +203,7 @@ export default function GestaoApp() {
         {extra&&(tab==='backups'?<Backups/>:<Operacao key={tab} tab={tab}/>)}
         {tab === 'painel' && <Painel sales={sales} accounts={state.accounts} period={period} today={today} go={go} />}
         {tab === 'contas' && <Contas state={state} today={today} mutate={mutate} />}
-        {tab === 'conciliacao' && <Conciliacao state={state} mutate={mutate} />}
+        {tab === 'conciliacao' && <><Conciliacao state={state} mutate={mutate} />{online&&<CardPayouts onDone={reloadFinance}/>}</>}
         {tab === 'dre' && dre && <DreView dre={dre} period={period} />}
         {tab === 'relatorios' && (
           <Relatorios sales={sales} accounts={state.accounts} period={period} notify={notify} onExported={() => setProgress((p) => ({ ...p, exported: true }))} />

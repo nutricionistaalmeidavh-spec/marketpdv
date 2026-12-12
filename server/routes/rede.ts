@@ -1,5 +1,5 @@
 // Leituras de P3 (rede) e P4 (diferenciais).
-import {cardTerms} from '../modules/pagamentos/card-terms.ts';
+import {cardTerms,cardAcquirers} from '../modules/pagamentos/card-terms.ts';
 import { registerRoute } from '../routes.ts';
 import { check } from '../errors.ts';
 import { createDeviceStore } from '../modules/rede/devices.ts';
@@ -166,11 +166,11 @@ registerRoute({
 });
 
 // Configuração pública ao operador: nunca expõe credenciais do PSP.
-registerRoute({method:'GET',path:'/api/checkout-settings',permission:'sale',handler:({db})=>({pix:paymentSettings(db).pix,pixDynamic:dynamicEnabled(db),point:pointEnabled(db)})});
+registerRoute({method:'GET',path:'/api/checkout-settings',permission:'sale',handler:({db})=>({pix:paymentSettings(db).pix,pixDynamic:dynamicEnabled(db),point:pointEnabled(db),acquirers:cardAcquirers(db).map(x=>x.name),defaultAcquirer:cardTerms(db)?.name})});
 
 registerRoute({method:'GET',path:'/api/point/config',permission:'settings',handler:({db})=>{const c=pointConfig(db);return {enabled:c.enabled,terminal:c.terminal,hasToken:!!c.token};}});
 registerRoute({method:'POST',path:'/api/point/start',permission:'sale',handler:({db,user,body})=>createPoint(db,user!.id,body as Parameters<typeof createPoint>[2])});
 registerRoute({method:'GET',path:'/api/point/status',permission:'sale',handler:({db,user,url})=>pollPoint(db,user!.id,url.searchParams.get('id')??'')});
 registerRoute({method:'POST',path:'/api/point/cancel',permission:'cancel',handler:({db,user,body})=>cancelPoint(db,user!.id,String((body as {id?:string})?.id??''))});
 
-registerRoute({method:'GET',path:'/api/card/terms',permission:'settings',handler:({db})=>({terms:cardTerms(db)})});
+registerRoute({method:'GET',path:'/api/card/terms',permission:'settings',handler:({db})=>({terms:cardTerms(db),acquirers:cardAcquirers(db)})});

@@ -15,7 +15,7 @@ import { can, type Permission } from './permissions.ts';
 import { verifyPassword, type User } from './auth.ts';
 import type { RateLimiter } from './auth.ts';
 import { emitChange,type Topic } from './modules/rede/events.ts';
-const TOPICS: Record<string,Topic[]> = { sale:['vendas','estoque','caixas','financeiro'], product:['produtos','precos'], stock:['estoque'], purchase:['estoque','compras','financeiro'], supplier:['compras'], cash:['caixas'], receivable:['caixas','clientes','financeiro'], promotion:['precos'], customer:['clientes'], pagamentos:['configuracoes'], point:['configuracoes'], settings:['configuracoes'], finance:['financeiro'] };
+const TOPICS: Record<string,Topic[]> = { sale:['vendas','estoque','caixas','financeiro'], product:['produtos','precos'], stock:['estoque'], purchase:['estoque','compras','financeiro'], supplier:['compras'], cash:['caixas'], receivable:['caixas','clientes','financeiro'], promotion:['precos'], customer:['clientes'], pagamentos:['configuracoes'], point:['configuracoes'], card:['configuracoes'], settings:['configuracoes'], finance:['financeiro'] };
 
 export interface CommandContext {
   db: Db;
