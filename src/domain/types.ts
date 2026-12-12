@@ -27,6 +27,7 @@ export type PaymentMethod = 'dinheiro' | 'credito' | 'debito' | 'pix' | 'fiado';
 export interface Sale {
   number: number;
   customer: string;
+  customerId?:string;
   lines: CartLine[];
   discount: Discount;
 }

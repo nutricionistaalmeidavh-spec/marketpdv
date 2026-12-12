@@ -329,11 +329,12 @@ export default function App() {
         'sale.finalize',
         {
           customer: sale.customer,
+          customerId: sale.customerId??null,
           items,
           discount: totals.discount,
           // Dinheiro vai com o valor entregue (o servidor calcula o troco); cartão/Pix/fiado pelo valor base.
           payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base, ...(p.method==='credito'?{installments:pay.cardPlan?.installments??1}: {}) })),
-          fiado: pay.fiado?{...pay.fiado,customerId:realCustomers.find(c=>c.name===pay.fiado?.customerId)?.id??pay.fiado.customerId}:null,
+          fiado: pay.fiado?{...pay.fiado,customerId:sale.customerId??pay.fiado.customerId}:null,
           ...(approval ? { approval } : {}),
         },
         saleCommandId.current.id,
@@ -493,8 +494,8 @@ export default function App() {
           <div className="customer-row">
             <div className="input select">
               <User size={16} />
-              <select id="cliente" value={sale.customer} onChange={(e) => updateSale((s) => ({ ...s, customer: e.target.value }))}>
-                {customers.map((c) => <option key={c}>{c}</option>)}
+              <select id="cliente" value={session.online?(sale.customerId??''):sale.customer} onChange={e=>{const value=e.target.value;if(session.online){const c=realCustomers.find(x=>x.id===value);updateSale(s=>({...s,customer:c?.name??'Consumidor final',customerId:c?.id}));}else updateSale(s=>({...s,customer:value}));}}>
+                {session.online?<><option value="">Consumidor final</option>{realCustomers.map(c=><option key={c.id} value={c.id}>{c.name}{realCustomers.filter(x=>x.name===c.name).length>1?' · '+c.id.slice(-6):''}</option>)}</>:customers.map(c=><option key={c}>{c}</option>)}
               </select>
             </div>
             <button className="icon-btn outline" aria-label="Novo cliente" onClick={() => setModal('customer')}>
@@ -635,14 +636,15 @@ export default function App() {
         <CustomerDialog
           onClose={() => setModal(null)}
           onSave={async (name) => {
+            const customerId=session.online?newCommandId():undefined;
             if(session.online){
-              try {await command('customer.save',{id:newCommandId(),name,cpf:'',phone:'',addresses:[],creditLimit:0,active:true});await reload();}
+              try {await command('customer.save',{id:customerId,name,cpf:'',phone:'',addresses:[],creditLimit:0,active:true});await reload();}
               catch(e){setToast((e as Error).message);return;}
             }
             setState((st) => ({
               ...st,
               customers: st.customers.includes(name) ? st.customers : [...st.customers, name],
-              sale: { ...st.sale, customer: name },
+              sale: { ...st.sale, customer: name, customerId },
             }));
             setModal(null);
           }}

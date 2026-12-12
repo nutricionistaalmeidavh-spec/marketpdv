@@ -23,6 +23,7 @@ const int = (v: unknown, min = 0, max = MAX_CENTS) => Number.isSafeInteger(v) &&
 
 export interface SaleInput {
   customer: string | null;
+  customerId: string | null;
   sellerId: string | null;
   items: { productId: string; ean: string | null; name: string; unitPrice: number; qty: number }[];
   discount: number;
@@ -57,10 +58,12 @@ export function parseSale(v: unknown): SaleInput {
     return { method: p.method, amount: p.amount as number, installments:p.installments as number|undefined };
   });
   const customer = typeof d.customer === 'string' && d.customer.trim() ? d.customer.trim().slice(0, 120) : null;
+  check(d.customerId==null||(typeof d.customerId==='string'&&d.customerId.length>0&&d.customerId.length<=64),'Cliente inválido');
+  const customerId=typeof d.customerId==='string'?d.customerId:null;
   const f = d.fiado as Record<string, unknown> | null | undefined;
   check(f == null || (typeof f.customerId === 'string' && typeof f.due === 'string'), 'Fiado inválido');
   const fiado = f ? { customerId: f.customerId as string, due: f.due as string } : null;
-  return { customer, sellerId:typeof d.sellerId==='string'?d.sellerId:null, items, discount: (d.discount as number | undefined) ?? 0, payments, fiado };
+  return { customer, customerId, sellerId:typeof d.sellerId==='string'?d.sellerId:null, items, discount: (d.discount as number | undefined) ?? 0, payments, fiado };
 }
 
 export function saleTotals(s: SaleInput) {
@@ -121,12 +124,16 @@ registerCommand<SaleInput, SaleSummary>({
     const {products}=verifyCatalog(db,s,now);
     const stock=loadStockSnapshot(db,products.map(p=>p.id));
     const t = saleTotals(s);
+    const selected=s.customerId?db.prepare('SELECT id,name,active FROM customers WHERE id=?').get(s.customerId):null;
+    check(!s.customerId||selected&&selected.active===1,'Cliente inexistente ou inativo');
+    if(selected&&s.fiado)check(s.fiado.customerId===selected.id,'Cliente do fiado divergente da venda');
+    const customerName=selected?String(selected.name):s.customer;
     const id = randomUUID();
     const number = nextNumber(db, 'sale');
     db.prepare(
       `INSERT INTO sales(id,number,command_id,operator_id,operator_name,approved_by,customer_name,item_count,
-         subtotal,discount,total,paid,change,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    ).run(id, number, commandId, user.id, user.name, approvedBy?.name ?? null, s.customer, t.itemCount, t.subtotal, s.discount, t.total, t.paid, t.change, now);
+         subtotal,discount,total,paid,change,created_at,customer_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(id, number, commandId, user.id, user.name, approvedBy?.name ?? null, customerName, t.itemCount, t.subtotal, s.discount, t.total, t.paid, t.change, now,s.customerId);
     const item = db.prepare('INSERT INTO sale_items(sale_id,line,product_id,ean,name,unit_price,qty,total,cost_snapshot,category_snapshot,unit_snapshot) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
     s.items.forEach((i,n)=>{const p=products[n];item.run(id,n+1,i.productId,i.ean,[p.name,p.detail].filter(Boolean).join(' '),i.unitPrice,i.qty,lineTotal(i.unitPrice,i.qty),lineTotal(stock.avgCost[p.id]??p.cost,i.qty),p.category,p.unit);});
     const pay = db.prepare('INSERT INTO sale_payments(sale_id,line,method,amount,fee_cents,installments,acquirer,first_due_days) VALUES(?,?,?,?,?,?,?,?)');
@@ -146,7 +153,7 @@ registerCommand<SaleInput, SaleSummary>({
       const discounts=s.discount?allocateCents(gross,s.discount):gross.map(()=>0);
       lancarComissaoVenda(db,{saleId:id,sellerId:seller,itens:products.map((p,n)=>({category:p.category,netCents:gross[n]-discounts[n]})),now});
     }
-    enqueueReceipt(db,id,{store:{name:'MarketPDV'},number,at:new Date(now),operator:user.name,customer:s.customer??undefined,lines:s.items.map((i,n)=>({name:[products[n].name,products[n].detail].filter(Boolean).join(' '),qty:i.qty,unit:products[n].unit,price:i.unitPrice,total:lineTotal(i.unitPrice,i.qty)})),subtotal:t.subtotal,discount:s.discount,total:t.total,payments:s.payments.map(p=>({label:p.method,amount:p.amount})),change:t.change,fiadoDue:s.fiado?.due},now);
+    enqueueReceipt(db,id,{store:{name:'MarketPDV'},number,at:new Date(now),operator:user.name,customer:customerName??undefined,lines:s.items.map((i,n)=>({name:[products[n].name,products[n].detail].filter(Boolean).join(' '),qty:i.qty,unit:products[n].unit,price:i.unitPrice,total:lineTotal(i.unitPrice,i.qty)})),subtotal:t.subtotal,discount:s.discount,total:t.total,payments:s.payments.map(p=>({label:p.method,amount:p.amount})),change:t.change,fiadoDue:s.fiado?.due},now);
     consumeCheckoutPix(db,commandId,id);consumePoint(db,commandId,id);
     return { id, number, total: t.total, change: t.change, createdAt: now, shortages };
   },

@@ -77,6 +77,7 @@ export function loadSales(db: Db, fromMs: number, toMs: number): SaleRecord[] {
       operator: s.operator_name as string,
       register: 'Caixa',
       customer: (s.customer_name as string) || 'Consumidor final',
+      ...(typeof s.customer_id==='string'?{customerId:s.customer_id}:{}),
       status: s.cancelled ? 'cancelada' : 'concluida',
       discount: s.discount as number,
       total: s.total as number,

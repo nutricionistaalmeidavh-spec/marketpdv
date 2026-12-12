@@ -96,7 +96,8 @@ export function applySaleEffects(ctx: Pick<CommandContext, 'db' | 'user' | 'now'
     if (fiado) {
       if (!s.fiado) throw new RuleError('Fiado exige cliente cadastrado');
       const all = repo.loadCustomers(ctx.db);
-      const customer = all.find((c) => c.id === s.fiado!.customerId) ?? all.find((c) => c.name.toLowerCase() === s.fiado!.customerId.trim().toLowerCase());
+      const names=all.filter(c=>c.name.toLowerCase()===s.fiado!.customerId.trim().toLowerCase());
+      const customer = all.find((c) => c.id === s.fiado!.customerId) ?? (names.length===1?names[0]:undefined);
       if (!customer) throw new RuleError('Cliente não encontrado');
       const rs = repo.loadReceivables(ctx.db, customer.id);
       const id='fiado:'+s.saleId;

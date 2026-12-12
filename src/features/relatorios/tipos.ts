@@ -45,6 +45,7 @@ export interface SaleRecord {
   operator: string;
   register: string;
   customer: string;
+  customerId?:string;
   status: 'concluida' | 'cancelada';
   lines: SaleLineRecord[];
   discount: number;
