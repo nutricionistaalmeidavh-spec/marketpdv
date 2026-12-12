@@ -1,5 +1,6 @@
 // Venda: gravada de uma vez, imutável, com número sequencial persistido.
 // O catálogo no servidor chega no P1; por enquanto o cliente manda o retrato do item (nome, preço).
+import {enqueueReceipt} from '../modules/peripherals/runtime.ts';
 import { randomUUID } from 'node:crypto';
 import { registerCommand } from '../commands.ts';
 import { nextNumber, type Db } from '../db.ts';
@@ -138,6 +139,7 @@ registerCommand<SaleInput, SaleSummary>({
       const discounts=s.discount?allocateCents(gross,s.discount):gross.map(()=>0);
       lancarComissaoVenda(db,{saleId:id,sellerId:seller,itens:products.map((p,n)=>({category:p.category,netCents:gross[n]-discounts[n]})),now});
     }
+    enqueueReceipt(db,id,{store:{name:'MarketPDV'},number,at:new Date(now),operator:user.name,customer:s.customer??undefined,lines:s.items.map((i,n)=>({name:[products[n].name,products[n].detail].filter(Boolean).join(' '),qty:i.qty,unit:products[n].unit,price:i.unitPrice,total:lineTotal(i.unitPrice,i.qty)})),subtotal:t.subtotal,discount:s.discount,total:t.total,payments:s.payments.map(p=>({label:p.method,amount:p.amount})),change:t.change,fiadoDue:s.fiado?.due},now);
     return { id, number, total: t.total, change: t.change, createdAt: now, shortages };
   },
   entity: (_s, r) => 'venda:' + r.number,

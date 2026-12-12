@@ -5,3 +5,4 @@ import './operacao.ts';
 import './rede.ts';
 import './diferenciais.ts';
 import './financeiro.ts';
+import './peripherals.ts';
