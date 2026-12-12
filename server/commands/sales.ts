@@ -208,13 +208,13 @@ export function getSale(db: Db, where: { id?: string; number?: number }) {
     : db.prepare('SELECT * FROM sales WHERE number = ?').get(where.number ?? -1)) as Record<string, unknown> | undefined;
   if (!s) return null;
   const items = db.prepare('SELECT line,product_id,ean,name,unit_price,qty,total FROM sale_items WHERE sale_id = ? ORDER BY line').all(s.id as string);
-  const payments = db.prepare('SELECT method,amount FROM sale_payments WHERE sale_id = ? ORDER BY line').all(s.id as string);
+  const payments = db.prepare('SELECT method,amount,installments FROM sale_payments WHERE sale_id = ? ORDER BY line').all(s.id as string);
   const cancellation = db.prepare('SELECT reason,user_name,approved_by,created_at FROM sale_cancellations WHERE sale_id = ?').get(s.id as string) ?? null;
   return {
     id: s.id, number: s.number, operator: s.operator_name, approvedBy: s.approved_by, customer: s.customer_name,
     subtotal: s.subtotal, discount: s.discount, total: s.total, paid: s.paid, change: s.change, createdAt: s.created_at,
     items: items.map((i) => ({ line: i.line, productId: i.product_id, ean: i.ean, name: i.name, unitPrice: i.unit_price, qty: i.qty, total: i.total })),
-    payments: payments.map((p) => ({ method: p.method as string, amount: p.amount as number })),
+    payments: payments.map((p) => ({ method: p.method as string, amount: p.amount as number,...(p.method==='credito'&&typeof p.installments==='number'?{installments:p.installments}:{}) })),
     cancellation: cancellation ? { ...cancellation } : null,
     returns:db.prepare('SELECT id,amount,lines,created_at FROM sale_returns WHERE sale_id=? ORDER BY created_at').all(s.id as string).map(r=>({...r,lines:JSON.parse(String(r.lines))})),
   };
