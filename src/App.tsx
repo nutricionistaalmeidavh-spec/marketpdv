@@ -45,7 +45,7 @@ export default function App() {
   const session = useSession();
   const OPERATOR = session.user?.name ?? OPERATOR_LOCAL;
   const storageKey = STORAGE_KEY + ':' + (session.user?.id ?? 'demo');
-  const [state, setState] = useState<Persisted>(()=>loadState(storageKey));
+  const [state, setState] = useState<Persisted>(()=>loadState(storageKey,location.search,localStorage));
   const [toast, setToast] = useState<string | null>(null);
   const {realCatalog,realCustomers,promotions,ready,settings,reload,PRODUCTS,CATALOG_BY_ID,CATEGORIES}=useCashData(session.online,setToast);
   // Um commandId por venda em pagamento: repetir após falha de rede não duplica a venda.

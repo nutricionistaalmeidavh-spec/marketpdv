@@ -35,10 +35,10 @@ function demoState(): Persisted {
   return { sale, suspended: [], nextNumber: 155, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
 }
 
-export function loadState(key: string): Persisted {
-  if (new URLSearchParams(location.search).has('demo')) return demoState();
+export function loadState(key: string,search:string,storage:{getItem:(key:string)=>string|null}): Persisted {
+  if (new URLSearchParams(search).has('demo')) return demoState();
   try {
-    const raw = localStorage.getItem(key);
+    const raw = storage.getItem(key);
     if (raw) return JSON.parse(raw) as Persisted;
   } catch { /* estado corrompido: começa do zero */ }
   return { sale: newSale(1), suspended: [], nextNumber: 2, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
