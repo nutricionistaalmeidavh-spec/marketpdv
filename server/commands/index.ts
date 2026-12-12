@@ -3,3 +3,4 @@ import './users.ts';
 import './sales.ts';
 import './rede.ts';
 import './diferenciais.ts';
+import './financeiro.ts';

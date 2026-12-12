@@ -1,0 +1,41 @@
+# Instalador Windows (NSIS) do MarketPDV. Portado de POSPDV electron-builder.yml.
+# Gerar: npm run dist:win (em Windows, ou Linux com wine). Antes, coloque em build-runtime/:
+#   - node.exe do Node 22 LTS (x64), que roda o servidor local (server/main.ts);
+#   - licenca.jwk.json com a chave pública P-256 da Central ArtiSys (sem ele, a licença não é exigida).
+appId: br.com.artisys.marketpdv
+productName: MarketPDV
+copyright: ArtiSys
+asar: false
+npmRebuild: false
+directories:
+  output: release
+  buildResources: build
+files:
+  - electron/**
+  - server/**
+  - dist/**
+  - src/features/financeiro/**
+  - src/features/relatorios/**
+  - src/data/**
+  - src/domain/**
+  - package.json
+  - '!**/*.test.ts'
+extraResources:
+  - from: build-runtime/node.exe
+    to: runtime/node.exe
+  - from: build-runtime/licenca.jwk.json
+    to: licenca.jwk.json
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  artifactName: MarketPDV-Setup-${version}.exe
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: MarketPDV
+  # Dados ficam em %APPDATA%/MarketPDV/dados e sobrevivem à desinstalação e à reinstalação.
+  deleteAppDataOnUninstall: false
