@@ -1,0 +1,7 @@
+import {useState} from 'react';
+import type {CatalogProduct} from '../catalog/products.ts';
+import {formatBRL} from '../../domain/money.ts';
+import {barcodeBits} from './labels.ts';
+export function Labels({products}:{products:CatalogProduct[]}){const [sku,setSku]=useState(''),[copies,setCopies]=useState(1);const p=products.find(x=>x.id===sku);const code=p?.eans.find(e=>barcodeBits(e))??'';const bits=barcodeBits(code);
+return <section><h3>Etiquetas de preço / prateleira</h3><label>Produto<select value={sku} onChange={e=>setSku(e.target.value)}><option value="">Selecione</option>{products.filter(p=>p.active).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label><label>Cópias<input type="number" min={1} max={100} value={copies} onChange={e=>setCopies(Number(e.target.value))}/></label><button className="btn" disabled={!p||copies<1||copies>100||!Number.isInteger(copies)} onClick={()=>{document.body.classList.add('label-print');try{window.print();}finally{document.body.classList.remove('label-print')}}}>Imprimir etiquetas</button>
+<div className="label-sheet">{p&&Number.isInteger(copies)&&copies>=1&&copies<=100&&Array.from({length:copies},(_,i)=><div className="shelf-label" key={i}><b>{p.name} {p.detail}</b><strong>{formatBRL(p.price)} / {p.unit}</strong>{bits&&<svg viewBox={'0 0 '+(bits.length+20)+' 36'} role="img" aria-label={'Código de barras '+code}>{[...bits].map((x,i)=>x==='1'?<rect key={i} x={i+10} y="0" width="1" height="36" fill="#000"/>:null)}</svg>}<small>{code||'Código interno: '+p.code}</small></div>)}</div></section>}

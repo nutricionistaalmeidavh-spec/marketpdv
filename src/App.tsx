@@ -17,6 +17,7 @@ import { Modal } from './components/Modal.tsx';
 import { useSession } from './auth/AuthGate.tsx';
 import {connectRealtime} from './features/rede/realtime-client.ts';
 import { api, ApiError, command, newCommandId,isLanCash,lanToken } from './api/client.ts';
+import {WeightDialog} from './features/peripherals/WeightDialog.tsx';
 import { PaymentDialog } from './features/payments/PaymentDialog.tsx';
 import { loadPaymentSettings, type PaymentSettings } from './features/payments/settings.ts';
 import type { CheckoutResult } from './features/payments/checkout.ts';
@@ -125,6 +126,7 @@ export default function App() {
   const [eanError, setEanError] = useState<string | null>(null);
   const [method, setMethod] = useState<PaymentMethod>('dinheiro');
   const [modal, setModal] = useState<ModalKind>(null);
+  const [weigh,setWeigh]=useState<Product|null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [discountMode, setDiscountMode] = useState<'value' | 'percent'>(
     sale.discount.kind === 'percent' ? 'percent' : 'value',
@@ -199,6 +201,7 @@ export default function App() {
   }
 
   function addProduct(id: string) {
+    const p=CATALOG_BY_ID.get(id);if(p?.unit==='kg'){setWeigh(p);return;}
     updateSale((s) => addItem(s, id));
     focusScanner();
   }
@@ -218,6 +221,7 @@ export default function App() {
       return;
     }
     setEanError(null);
+    if(p.unit==='kg'&&qty===1&&!/^2\d{12}$/.test(code)){setWeigh(p);setEan('');return;}
     updateSale((s) => addItem(s, p.id, qty));
     setEan('');
   }
@@ -680,6 +684,7 @@ export default function App() {
 
       {toast && <div className="toast" role="status">{toast}</div>}
 
+      {weigh&&<WeightDialog product={weigh} onClose={()=>setWeigh(null)} onAdd={q=>{updateSale(s=>addItem(s,weigh.id,q));setWeigh(null);focusScanner();}}/>}
       {modal === 'pay' && (
         <PaymentDialog
           total={totals.total}

@@ -76,6 +76,15 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+  // Web Serial: escolha explícita da porta, apenas na origem local da aplicação.
+  win.webContents.session.on('select-serial-port',(event,ports,contents,callback)=>{
+    event.preventDefault();
+    if(contents!==win.webContents||!contents.getURL().startsWith(ORIGIN+'/')||!ports.length){callback('');return;}
+    const candidates=ports.slice(0,20);
+    dialog.showMessageBox(win,{type:'question',title:'Balança serial',message:'Selecione a porta da balança',buttons:[...candidates.map(p=>p.displayName||p.portName||p.portId),'Cancelar'],cancelId:candidates.length,defaultId:candidates.length}).then(({response})=>callback(candidates[response]?.portId||''),()=>callback(''));
+  });
+  win.webContents.session.setPermissionCheckHandler((contents,permission,origin)=>permission==='serial'&&contents===win.webContents&&origin===ORIGIN);
+  win.webContents.session.setDevicePermissionHandler(details=>details.deviceType==='serial'&&details.origin===ORIGIN);
   // Links externos abrem no navegador do sistema, nunca dentro do app.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) shell.openExternal(url);
