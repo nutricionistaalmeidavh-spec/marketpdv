@@ -37,8 +37,10 @@ async function startServer() {
   };
   // A distribuição comercial exige licença; a chave pública vai em resources/licenca.jwk.json.
   const keyFile = path.join(process.resourcesPath || '', 'licenca.jwk.json');
-  if (app.isPackaged && existsSync(keyFile)) {
+  if (app.isPackaged) {
+    if (!existsSync(keyFile)) throw Error('Chave de licença ausente. Reinstale o MarketPDV preservando os dados.');
     env.MARKETPDV_LICENSE = 'required';
+    env.MARKETPDV_TRIAL_DAYS = '15';
     env.MARKETPDV_LICENSE_KEY = require('node:fs').readFileSync(keyFile, 'utf8');
   }
   server = spawn(nodeRuntime(), ['--disable-warning=ExperimentalWarning', path.join(ROOT, 'server', 'main.ts')], {

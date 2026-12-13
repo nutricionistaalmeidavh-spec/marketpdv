@@ -1,7 +1,7 @@
 # Instalador Windows (NSIS) do MarketPDV. Portado de POSPDV electron-builder.yml.
 # Gerar: npm run dist:win (em Windows, ou Linux com wine). Antes, coloque em build-runtime/:
 #   - node.exe do Node 22 LTS (x64), que roda o servidor local (server/main.ts);
-#   - licenca.jwk.json com a chave pública P-256 da Central ArtiSys (sem ele, a licença não é exigida).
+# A chave pública P-256 da Central ArtiSys é versionada em electron/.
 appId: br.com.artisys.marketpdv
 productName: MarketPDV
 copyright: ArtiSys
@@ -23,7 +23,7 @@ extraResources:
   - from: build-runtime
     to: runtime
     filter: [node.exe]
-  - from: build-runtime
+  - from: electron
     to: .
     filter: [licenca.jwk.json]
 win:

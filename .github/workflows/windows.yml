@@ -46,6 +46,8 @@ jobs:
           $env:MARKETPDV_DATA = $data
           $env:MARKETPDV_STATIC = $dist
           $env:MARKETPDV_PORT = '4321'
+          $env:MARKETPDV_LICENSE = 'required'
+          $env:MARKETPDV_LICENSE_KEY = Get-Content (Join-Path $root 'resources/licenca.jwk.json') -Raw -ErrorAction Stop
           function Start-Smoke {
             $proc = Start-Process -FilePath $node -ArgumentList "--disable-warning=ExperimentalWarning `"$server`"" -PassThru -WindowStyle Hidden
             for ($i=0; $i -lt 100; $i++) {
@@ -59,6 +61,8 @@ jobs:
           try {
             $u = Invoke-RestMethod http://127.0.0.1:4321/api/auth/setup -Method Post -ContentType 'application/json' -Body '{"name":"Smoke CI","username":"smoke","password":"senha-ci-smoke-123"}'
             if (!$u.user) { throw 'Primeiro acesso falhou' }
+            $license = Invoke-RestMethod http://127.0.0.1:4321/api/licenca
+            if ($license.mode -ne 'avaliacao' -or $license.daysLeft -ne 15 -or !$license.installationId) { throw 'Licença inválida' }
           } finally { Stop-Process -Id $proc.Id -Force }
           $p = Start-Process -FilePath $installer -ArgumentList $args -PassThru -Wait
           if ($p.ExitCode -ne 0) { throw 'Reinstalação falhou' }
@@ -66,6 +70,8 @@ jobs:
           try {
             $status = Invoke-RestMethod http://127.0.0.1:4321/api/auth/status
             if ($status.setup) { throw 'Dados foram perdidos' }
+            $after = Invoke-RestMethod http://127.0.0.1:4321/api/licenca
+            if ($after.mode -ne 'avaliacao' -or $after.installationId -ne $license.installationId) { throw 'Identidade de licença perdida' }
             $u = Invoke-RestMethod http://127.0.0.1:4321/api/auth/login -Method Post -ContentType 'application/json' -Body '{"username":"smoke","password":"senha-ci-smoke-123"}'
             if (!$u.user) { throw 'Login após reinstalação falhou' }
           } finally { Stop-Process -Id $proc.Id -Force }

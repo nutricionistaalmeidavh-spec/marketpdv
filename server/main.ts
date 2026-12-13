@@ -7,9 +7,13 @@ import { createLocalServer, listen } from './http.ts';
 import { backupBeforeMigrate, backupDirOf } from './backup.ts';
 import { createLanServer, listenLan } from './lan.ts';
 import { lanConfig } from './modules/rede/lan-config.ts';
+import { getLicense } from './modules/licenca/instancia.ts';
 
 const dataDir = resolve(process.env.MARKETPDV_DATA || 'data');
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+const license = getLicense();
+void license.revalidate();
+setInterval(() => void license.revalidate(), 24 * 60 * 60 * 1000).unref();
 const dbPath = join(dataDir, 'marketpdv.db');
 // Atualização com migrations novas: guarda uma cópia antes de mexer no esquema.
 const db = openDb(dbPath, { beforeMigrate: backupBeforeMigrate(backupDirOf(dataDir)) });
