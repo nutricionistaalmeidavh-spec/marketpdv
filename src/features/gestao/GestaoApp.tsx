@@ -82,13 +82,21 @@ export default function GestaoApp() {
   }, [tab, progress.visitedDre]);
 
   // Com o servidor local: contas e vendas vêm do SQLite.
+  const financeGeneration = useRef(0);
   const reloadFinance = useCallback(async () => {
-    const s = await api.get<BankState>('/api/financeiro');
-    stateRef.current = s;
-    setState(old=>JSON.stringify(old)===JSON.stringify(s)?old:s);
+    const generation = ++financeGeneration.current;
+    try {
+      const s = await api.get<BankState>('/api/financeiro');
+      if (generation !== financeGeneration.current) return;
+      stateRef.current = s;
+      setState(old=>JSON.stringify(old)===JSON.stringify(s)?old:s);
+    } catch (error) {
+      if (generation === financeGeneration.current) throw error;
+    }
   }, []);
   useEffect(() => {
     if (online && perms.has('finance')) reloadFinance().catch((e) => setToast({ msg: e.message, error: true }));
+    return () => { financeGeneration.current++; };
   }, [online,perms,reloadFinance]);
   useEffect(() => {
     if (!online || !perms.has('reports')) return;

@@ -1,3 +1,4 @@
+import {CACHE_PATHS,InvalidatedRead,observeCatalog} from '../../api/read-cache.ts';
 import {useState,useEffect,useCallback,useRef,type FormEvent,type ReactNode} from 'react';
 import {api,command,ApiError,newCommandId} from '../../api/client.ts';
 import {useSession} from '../../auth/AuthGate.tsx';
@@ -19,7 +20,31 @@ const num=(d:FormData,k:string)=>{const x=str(d,k).replace(',','.');if(!x||!Numb
 const cents=(d:FormData,k:string)=>Math.round(num(d,k)*100);
 const milli=(d:FormData,k:string)=>Math.round(num(d,k)*1000);
 const id=()=>crypto.randomUUID();
-function useResource<T>(path:string){const [value,set]=useState<T|null>(null);const [error,setError]=useState('');const generation=useRef(0);const load=useCallback(async(force=false)=>{const n=++generation.current;try{const next=await (force?api.get<T>(path):api.cached<T>(path));if(n===generation.current){set(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);setError('');}}catch(e){if(n===generation.current)setError((e as Error).message);throw e;}},[path]);const reload=useCallback(()=>load(true),[load]);useEffect(()=>{void load().catch(()=>{});return()=>{generation.current++;};},[load]);return {value,error,reload};}
+function useResource<T>(path:string){
+  const [value,set]=useState<T|null>(null);
+  const [error,setError]=useState('');
+  const generation=useRef(0);
+  const load=useCallback(async()=>{
+    const n=++generation.current;
+    try{
+      const next=await api.cached<T>(path);
+      if(n!==generation.current)return;
+      set(old=>JSON.stringify(old)===JSON.stringify(next)?old:next);
+      setError('');
+    }catch(e){
+      if(n!==generation.current||e instanceof InvalidatedRead)return;
+      setError((e as Error).message);
+      throw e;
+    }
+  },[path]);
+  useEffect(()=>{
+    const refresh=()=>{void load().catch(()=>{});};
+    const unsubscribe=CACHE_PATHS.has(path)?observeCatalog(refresh):undefined;
+    refresh();
+    return()=>{unsubscribe?.();generation.current++;};
+  },[load,path]);
+  return {value,error,reload:load};
+}
 function useRun(reload?:()=>Promise<void>){const session=useSession();const [busy,setBusy]=useState(false);const [message,setMessage]=useState('');const lock=useRef(false);const pending=useRef<{key:string,id:string}|null>(null);const run=async<R,>(action:string,data:Record<string,unknown>):Promise<R|null>=>{if(lock.current)return null;lock.current=true;setBusy(true);setMessage('');const key=JSON.stringify([action,data]);const id=pending.current?.key===key?pending.current.id:newCommandId();pending.current={key,id};try{let result:R;try{result=await command<R>(action,data,id);}catch(e){if(!(e instanceof ApiError)||!e.needsApproval)throw e;const approval=await session.requestApproval(e.message);if(!approval)throw Error('Operação não autorizada');result=await command<R>(action,{...data,approval},id);}pending.current=null;try{await reload?.();setMessage('Operação concluída');}catch{setMessage('Operação gravada. Atualize a tela para conferir.');}return result;}catch(e){if(e instanceof ApiError&&e.status!==0&&e.status<500)pending.current=null;setMessage((e as Error).message);return null;}finally{lock.current=false;setBusy(false);}};return {run,busy,message,setMessage};}
 type Runner=ReturnType<typeof useRun>;
 function Form({children,onSubmit,action='Salvar',r}:{children:ReactNode,onSubmit:(d:FormData)=>Promise<unknown>,action?:string,r:Runner}){const submitting=useRef(false);const [working,setWorking]=useState(false);const submit=async(e:FormEvent<HTMLFormElement>)=>{e.preventDefault();if(submitting.current||r.busy)return;submitting.current=true;setWorking(true);try{await onSubmit(new FormData(e.currentTarget));}catch(e){r.setMessage((e as Error).message);}finally{submitting.current=false;setWorking(false);}};return <form className="op-form" onSubmit={submit}>{children}<button className="btn" disabled={r.busy||working}>{working?'Processando…':action}</button></form>}

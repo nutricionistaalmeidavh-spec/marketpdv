@@ -59,7 +59,6 @@ export const api = {
 export const newCommandId = (): string => crypto.randomUUID();
 
 export async function command<R>(action: string, data: unknown, commandId = newCommandId()): Promise<R> {
-  if(action.startsWith('product.')||action.startsWith('promotion.'))invalidateReads(['produtos','precos']);
   const out = await api.post<{ result: R }>('/api/command', { commandId, action, data });
   if(action.startsWith('product.')||action.startsWith('promotion.'))invalidateReads(['produtos','precos']);
   return out.result;

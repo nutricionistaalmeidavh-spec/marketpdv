@@ -85,6 +85,35 @@ try{
  await page.locator('section').filter({has:page.getByRole('heading',{name:'Etiquetas de preço / prateleira'})}).last().getByRole('combobox').selectOption('arroz');
  await page.getByRole('img',{name:'Código de barras 4006381333931'}).waitFor();
  mkdirSync('artifacts',{recursive:true});await page.screenshot({path:'artifacts/etiquetas.png'});
+ // Outro terminal altera o produto enquanto o catálogo está aberto.
+ const arroz=(await get('/api/products')).products.find(p=>p.id==='arroz');
+ await cmd('product.save',{...arroz,name:'Arroz atualizado',price:2400});
+ await page.getByRole('row').filter({hasText:'Arroz atualizado'}).filter({hasText:'24,00'}).waitFor({timeout:5000});
+
+ // Segura o retrato anterior ao lançamento até a nova leitura aparecer.
+ const finance=await browser.newPage({storageState:await page.context().storageState()});
+ const snapshot=await get('/api/financeiro');
+ finance.setDefaultTimeout(5000);
+ const held=finance.waitForRequest('**/api/financeiro');
+ const release=Promise.withResolvers();
+ await finance.route('**/api/financeiro',async route=>{
+   await release.promise;
+   await route.fulfill({json:snapshot});
+ },{times:1});
+ await finance.goto(base+'/#/gestao/contas');
+ await held;
+ await finance.getByRole('button',{name:'Lançar a primeira conta'}).click({timeout:5000});
+ await finance.getByRole('textbox',{name:'Descrição',exact:true}).fill('Energia E2E');
+ await finance.getByLabel('Valor (R$)').fill('128,00');
+ await finance.getByRole('button',{name:'Lançar',exact:true}).click();
+ const account=finance.getByText('Energia E2E',{exact:true});
+ await account.waitFor({timeout:5000});
+ const delivered=finance.waitForResponse('**/api/financeiro');
+ release.resolve();
+ await (await delivered).finished();
+ await finance.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ assert.ok(await account.isVisible(),'leitura antiga não pode apagar a conta recém-lançada');
+ await finance.close();
  await page.goto(base+'/#/gestao/backups');await page.getByRole('button',{name:'Criar backup agora'}).click();await page.getByText('Backup criado e verificado.').waitFor();await page.getByRole('button',{name:'Verificar e restaurar'}).first().click();await page.getByRole('dialog',{name:'Restaurar backup'}).waitFor();assert.equal(await page.getByRole('button',{name:'Restaurar banco'}).isDisabled(),true);await page.screenshot({path:'artifacts/backup.png'});await page.getByRole('button',{name:'Voltar',exact:true}).click();
  assert.deepEqual(errors,[],'nenhum erro de execução no browser');
  console.log('E2E: venda, resposta perdida, recuperação, devolução e etiqueta OK');
