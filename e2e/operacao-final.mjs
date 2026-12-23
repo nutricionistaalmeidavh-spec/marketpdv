@@ -11,7 +11,7 @@ const server=spawn(process.execPath,['--disable-warning=ExperimentalWarning','se
 let browser;
 try{
  for(let i=0;i<100;i++){try{if((await fetch(base+'/api/health')).ok)break;}catch{}if(i===99)throw Error('Servidor indisponível');await new Promise(r=>setTimeout(r,150));}
- browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1440,height:900}});
+ browser=await chromium.launch({headless:true,channel:process.env.E2E_CHANNEL||undefined});const page=await browser.newPage({viewport:{width:1440,height:900}});
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  // Observa commits reais do componente raiz do caixa, sem instrumentar a produção.
  await page.addInitScript(()=>{

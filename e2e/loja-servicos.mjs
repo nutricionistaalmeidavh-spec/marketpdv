@@ -36,25 +36,66 @@ try {
   await page.locator('.op-form', { hasText: 'Edição' }).getByRole('button', { name: 'Salvar' }).click();
   await page.waitForFunction(() => document.documentElement.dataset.edicao === 'servicos');
 
+  // Regra de pagamento da loja e o estoquista.
+  await page.getByLabel('Pagamento para autorizar').selectOption('entrada');
+  await page.locator('.op-form', { hasText: 'Pagamento para autorizar' }).getByRole('button', { name: 'Salvar' }).click();
+  await page.goto(base + '/#/gestao/usuarios'); await page.getByRole('button', { name: 'Nova pessoa' }).click();
+  await page.getByLabel('Nome', { exact: true }).fill('Léo'); await page.getByLabel('Login').fill('leo'); await page.getByLabel('Acesso').selectOption('stock'); await page.getByLabel('Senha').fill('senha-do-leo-123');
+  await page.screenshot({ path: 'artifacts/pessoas.png' });
+  await page.getByRole('button', { name: 'Salvar' }).click(); await page.getByRole('cell', { name: 'Estoquista' }).waitFor();
+
   await page.goto(base + '/'); await page.getByRole('button', { name: 'Ordens de serviço' }).click();
   await page.getByRole('button', { name: 'Nova OS' }).click();
   await page.getByLabel('Cliente', { exact: true }).last().fill('Padaria Aurora');
+  await page.getByLabel('Telefone').fill('16 99999-0000');
   await page.getByLabel('Serviço', { exact: true }).fill('Instalar 2 câmeras');
   await page.getByLabel('Técnico').fill('Rafael');
-  await page.getByRole('button', { name: 'Pronta para cobrar' }).click();
-  await page.getByText('Inclua peças ou serviços').waitFor();
+  await page.getByLabel('Data e hora').fill('2027-01-05T09:00');
   await page.getByLabel('Adicionar peça ou serviço').selectOption('cam');
   await page.getByLabel('Adicionar peça ou serviço').selectOption('inst');
   await page.getByLabel('Quantidade de Câmera Bullet').fill('2');
   await page.getByLabel('Quantidade de Instalação').fill('2');
   await page.screenshot({ path: 'artifacts/os-cadastro.png' });
-  await page.getByRole('button', { name: 'Pronta para cobrar' }).click();
-  await page.getByRole('button', { name: 'Cobrar no caixa' }).waitFor();
-  assert.equal(await page.locator('.nav-count').textContent(), '1');
+  await page.getByRole('button', { name: 'Salvar orçamento' }).click();
+  const zap = decodeURIComponent(await page.getByRole('link', { name: 'Enviar por WhatsApp' }).getAttribute('href'));
+  assert.match(zap, /wa\.me\/5516999990000.*Orçamento 1.*2 x Câmera Bullet: R\$ 379,80.*Total: R\$ 619,80/s);
+  await page.getByRole('button', { name: 'Autorizar serviço' }).click();
+  await page.getByText('Falta receber R$ 309,90').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Autorizar', exact: true }).isDisabled(), true);
+  await page.screenshot({ path: 'artifacts/os-autorizar.png' });
+  await page.getByRole('button', { name: 'Voltar' }).click();
+  await page.getByRole('button', { name: 'Receber sinal' }).click(); await page.getByRole('button', { name: 'Confirmar recebimento' }).click();
+  await page.getByText('Sinal recebido').waitFor();
+  await page.getByRole('button', { name: 'Autorizar serviço' }).click(); await page.getByRole('button', { name: 'Autorizar', exact: true }).click();
+  await page.getByText('Aguardando retirada das peças').waitFor();
+  await page.screenshot({ path: 'artifacts/os-detalhe.png' });
+  const saldo = async () => { const i = (await (await page.request.get(base + '/api/stock')).json()).items[0]; return [i.qty, i.reserved]; };
+  assert.deepEqual(await saldo(), [10000, 2000], 'autorizar reserva sem baixar');
+
+  // Estoquista, no celular: cai direto na aba dele, não vê preço, bipa e entrega.
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } }), leo = await ctx.newPage(); leo.on('pageerror', (e) => errors.push('léo: ' + e.message));
+  await leo.goto(base + '/'); await leo.getByLabel('Login').fill('leo'); await leo.getByLabel('Senha').fill('senha-do-leo-123'); await leo.getByRole('button', { name: 'Entrar' }).click();
+  await leo.getByRole('heading', { name: 'Separação de peças' }).waitFor(); await leo.getByText('OS 1 · Padaria Aurora').waitFor();
+  assert.doesNotMatch(await leo.locator('body').innerText(), /R\$/);
+  await leo.screenshot({ path: 'artifacts/estoquista-lista.png' });
+  await leo.getByRole('button', { name: 'Separar', exact: true }).click();
+  const leitor = leo.getByLabel('Leitor de código');
+  await leitor.fill('9'); await leitor.press('Enter'); await leo.getByText('não é de uma peça pendente').waitFor();
+  for (let i = 0; i < 2; i++) { await leitor.fill('1'); await leitor.press('Enter'); }
+  assert.equal(await leo.getByLabel('Quantidade de Câmera Bullet').inputValue(), '2');
+  await leo.screenshot({ path: 'artifacts/estoquista-separar.png' });
+  await leo.getByRole('button', { name: 'Salvar separação' }).click(); await leo.getByRole('button', { name: /^Separadas/ }).click();
+  await leo.screenshot({ path: 'artifacts/estoquista.png' });
+  assert.equal(await leo.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'sem rolagem lateral');
+  await leo.getByRole('button', { name: 'Entregar ao técnico' }).click(); await leo.getByRole('button', { name: 'Confirmar saída' }).click();
+  await leo.getByText('peças entregues a Rafael').waitFor(); await ctx.close();
+  assert.deepEqual(await saldo(), [8000, 0], 'a retirada dá baixa');
+
+  await page.getByRole('button', { name: 'Concluir serviço' }).click();
   await page.getByRole('button', { name: 'Cobrar no caixa' }).click();
-  assert.match(await page.getByTestId('total').textContent(), /619,80/);
+  assert.match(await page.getByTestId('total').textContent(), /309,90/);
   await page.locator('.os-origin', { hasText: 'OS 1' }).waitFor();
-  await page.reload(); await page.locator('.os-origin', { hasText: 'OS 1' }).waitFor();
+  await page.reload(); await page.locator('.os-origin', { hasText: 'OS 1' }).waitFor();  await page.locator('.card').nth(1).waitFor();
 
   // A estrela não pode cobrir o nome do produto.
   await page.setViewportSize({ width: 1366, height: 768 });
@@ -69,6 +110,7 @@ try {
   assert.deepEqual([orders[0].status, orders[0].saleNumber], ['faturada', 1]);
   const stock = await (await page.request.get(base + '/api/stock')).json();
   assert.deepEqual(stock.items.map((i) => [i.sku, i.qty]), [['cam', 8000]]);
+  await page.goto(base + '/#/gestao/estoque'); await page.getByRole('columnheader', { name: 'Reservado' }).waitFor(); await page.goto(base + '/');  await page.getByRole('button', { name: 'Ordens de serviço' }).waitFor();
   await page.keyboard.press('F11'); const receipt = await page.locator('#cupom').textContent();
   assert.match(receipt, /Loja Teste.*Ordem de serviço 1/s);
   assert.deepEqual(errors, []);

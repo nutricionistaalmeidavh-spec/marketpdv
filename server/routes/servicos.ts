@@ -5,7 +5,7 @@ import { loadCatalog } from '../modules/p1/repo.ts';
 import { partStates } from '../../src/features/servicos/ordens.ts';
 import type { PickingData } from '../../src/features/servicos/separacao.ts';
 
-registerRoute({ method: 'GET', path: '/api/store', permission: 'sale', handler: ({ db }) => storeProfile(db) });
+registerRoute({ method: 'GET', path: '/api/store', handler: ({ db }) => storeProfile(db) });
 registerRoute({ method: 'GET', path: '/api/orders', permission: 'sale', handler: ({ db }) => ({ orders: listOrders(db), rules: orderRules(db) }) });
 
 /** Visão do estoquista: só o necessário para separar. Sem preço, telefone nem valores. */

@@ -31,5 +31,5 @@ export interface Sale {
   lines: CartLine[];
   discount: Discount;
   /** Ordem de serviço que está sendo cobrada nesta venda. */
-  order?: { id: string; number: number; technician: string };
+  order?: { id: string; number: number; technician: string; /** Preço combinado por item. */ prices: Record<string, Cents>; /** Sinal já recebido. */ paid: Cents };
 }

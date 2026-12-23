@@ -29,7 +29,8 @@ import { CashMoveDialog, CloseShiftDialog, OpenShiftDialog, useShift } from './f
 
 import { useStore } from './features/edicao/useStore.ts';
 import { EDITIONS, type StoreProfile } from './features/edicao/edicao.ts';
-import { OrdersDialog, useOrders } from './features/servicos/OrdersDialog.tsx';
+import { OrdersDialog } from './features/servicos/OrdersDialog.tsx';
+import { useOrders } from './features/servicos/useOrders.ts';
 import type { ServiceOrder } from './features/servicos/ordens.ts';
 import type { CatalogProduct } from './features/catalog/products.ts';
 import {reconcileCatalog,projectCatalog} from './features/catalog/stable.ts';
@@ -84,9 +85,16 @@ function loadState(key: string): Persisted {
   return { sale: newSale(1), suspended: [], nextNumber: 2, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
 }
 
+function agreedCatalog(base: Map<string, Product>, prices?: Record<string, number>): Map<string, Product> {
+  if (!prices) return base;
+  const m = new Map(base);
+  for (const [id, price] of Object.entries(prices)) { const p = m.get(id); if (p) m.set(id, { ...p, price }); }
+  return m;
+}
+
 const saleNo = (n: number) => `Nº ${String(n).padStart(6, '0')}`;
 
-type ModalKind = null | 'pay' | 'cancel' | 'shortcuts' | 'receipt' | 'customer' | 'suspended' | 'cash-menu' | 'suprimento' | 'sangria' | 'close-shift' | 'orders';
+type ModalKind = null | 'pay' | 'cancel' | 'shortcuts' | 'receipt' | 'customer' | 'suspended' | 'cash-menu' | 'suprimento' | 'sangria' | 'close-shift' | 'orders' | 'settle';
 
 declare global {
   interface Window {
@@ -98,7 +106,7 @@ export default function App() {
   const session = useSession();
   const store = useStore(session.online);
   const servicesOn = EDITIONS[store.edition].services;
-  const orders = useOrders(session.online, servicesOn);
+  const orders = useOrders(session.online, servicesOn, DEMO_CATALOG);
   const OPERATOR = session.user?.name ?? OPERATOR_LOCAL;
   const storageKey = STORAGE_KEY + ':' + (session.user?.id ?? 'demo');
   const [state, setState] = useState<Persisted>(()=>loadState(storageKey));
@@ -111,7 +119,7 @@ export default function App() {
   const reloadBusy=useRef(false),dirty=useRef(new Set<string>()),refreshFailed=useRef(false);
   const reload = useCallback(async(topics:Topic[]|'tudo'='tudo')=>{
     if(!session.online)return;
-    if(topics==='tudo'||topics.includes('vendas'))void reloadOrders();
+    if(topics==='tudo'||topics.includes('vendas')||topics.includes('estoque'))void reloadOrders();
     const all=topics==='tudo'||refreshFailed.current;
     if(all||topics.includes('produtos'))dirty.current.add('products');
     if(all||topics.includes('precos')){dirty.current.add('products');dirty.current.add('promotions');}
@@ -143,7 +151,10 @@ export default function App() {
     return()=>{clearTimeout(firstLoad);rt.stop();clearInterval(t);};
   },[reload,session.online]);
   const PRODUCTS = useMemo<Product[]>(()=>session.online?projectCatalog(realCatalog):DEMO_PRODUCTS,[session.online,realCatalog]);
-  const CATALOG_BY_ID = useMemo(()=>new Map(PRODUCTS.map(p=>[p.id,p])),[PRODUCTS]);
+  const BASE_BY_ID = useMemo(()=>new Map(PRODUCTS.map(p=>[p.id,p])),[PRODUCTS]);
+  const agreed=state.sale.order?.prices;
+  // Cobrança de OS usa o preço combinado na autorização, não o do catálogo de hoje.
+  const CATALOG_BY_ID = useMemo(()=>agreedCatalog(BASE_BY_ID,agreed),[BASE_BY_ID,agreed]);
   const CATEGORIES = useMemo(()=>session.online?[...new Set(PRODUCTS.map(p=>p.category))].sort().map(id=>({id,label:DEMO_CATEGORIES.find(c=>c.id===id)?.label??id})):DEMO_CATEGORIES,[session.online,PRODUCTS]);
   // Um commandId por venda em pagamento: repetir após falha de rede não duplica a venda.
   const saleCommandId = useRef<{ number: number; id: string } | null>(null);
@@ -216,11 +227,12 @@ export default function App() {
   const totals = useMemo(() => {
     const base=computeTotals(sale,CATALOG_BY_ID);
     if(!session.online)return base;
-    const lines=sale.lines.flatMap(l=>{const p=CATALOG_BY_ID.get(l.productId);return p?[{sku:p.id,unit:p.unit??'un' as const,qty:p.unit==='kg'?Math.round(l.qty*1000):l.qty,price:p.price}]:[]});
+    const lines=sale.lines.flatMap(l=>{const p=CATALOG_BY_ID.get(l.productId);return p&&sale.order?.prices?.[p.id]===undefined?[{sku:p.id,unit:p.unit??'un' as const,qty:p.unit==='kg'?Math.round(l.qty*1000):l.qty,price:p.price}]:[]});
     const promo=promotionDiscounts(lines,activeRules).discounts.reduce((n,v)=>n+v,0);
     const discount=Math.min(base.subtotal,base.discount+promo);
     return {...base,discount,total:base.subtotal-discount};
   }, [sale,CATALOG_BY_ID,activeRules,session.online]);
+  const deposit = sale.order?.paid ?? 0, toPay = totals.total - deposit;
 
   const updateSale = useCallback((fn: (s: Sale) => Sale) => {if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira ou descarte a tentativa de pagamento antes de modificar o carrinho.');return;}setState(st=>{const next=fn(st.sale);return next===st.sale?st:{...st,sale:next};});},[session.online,storageKey]);
   const addTracked=useCallback((id:string,qty=1)=>{if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira o pagamento pendente antes de adicionar itens.');return;}updateSale(s=>addItem(s,id,qty));setHistory(h=>[...h,{sku:id,qty}]);},[session.online,storageKey,updateSale]);
@@ -282,8 +294,9 @@ export default function App() {
     if(session.online&&!cash.info){setToast('Não foi possível conferir o turno. Tente novamente.');void cash.refresh();return;}
     if (needsShift) { setToast('Abra o caixa antes de vender'); return; }
     if (!hasItems) { setToast('Adicione itens antes de receber o pagamento'); return; }
+    if (toPay < 0) { setToast(`O sinal passa do total em ${formatBRL(-toPay)}. Devolva a diferença na OS`); return; }
     if(session.online){const key=storageKey+':pending';let old:{number:number,id:string}|null=null;try{old=JSON.parse(localStorage.getItem(key)??'null')}catch{};if(old&&old.number!==sale.number){setToast('Confira a venda pendente antes de iniciar outra');return;}const current=old??{number:sale.number,id:newCommandId()};saleCommandId.current=current;localStorage.setItem(key,JSON.stringify(current));setCheckoutId(current.id);}
-    setModal('pay');
+    setModal(toPay === 0 && deposit > 0 ? 'settle' : 'pay');
   }
 
   function suspendSale() {
@@ -314,14 +327,14 @@ export default function App() {
     setToast(`Venda ${saleNo(n)} retomada`);
   }
 
-  /** Leva os itens da OS para o caixa. O preço é o do catálogo no momento da cobrança. */
+  /** Leva os itens da OS para o caixa, com o preço combinado e o sinal já recebido. */
   function chargeOrder(o: ServiceOrder) {
     if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira o pagamento pendente antes de cobrar uma OS');return;}
     if (hasItems) { setToast('Finalize ou suspenda a venda atual antes de cobrar uma OS'); return; }
     if (suspended.some((s) => s.order?.id === o.id)) { setToast(`A OS ${o.number} já está em uma venda suspensa`); return; }
     if (o.items.some((i) => !CATALOG_BY_ID.has(i.productId))) { setToast('A OS tem item inativo; edite a ordem antes de cobrar'); return; }
     setHistory([]);
-    updateSale((s) => ({ ...s, customer: o.customer, lines: o.items.map((i) => ({ productId: i.productId, qty: i.qty / 1000 })), discount: NO_DISCOUNT, order: { id: o.id, number: o.number, technician: o.technician } }));
+    updateSale((s) => ({ ...s, customer: o.customer, lines: o.items.map((i) => ({ productId: i.productId, qty: i.qty / 1000 })), discount: NO_DISCOUNT, order: { id: o.id, number: o.number, technician: o.technician, prices: Object.fromEntries(o.items.map((i) => [i.productId, i.price])), paid: o.paid } }));
     resetDiscountInputs();
     setModal(null);
     setToast(`OS ${o.number} no caixa`);
@@ -355,7 +368,7 @@ export default function App() {
           items,
           discount: totals.discount,
           // Dinheiro vai com o valor entregue (o servidor calcula o troco); cartão/Pix/fiado pelo valor base.
-          payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base })),
+          payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base })).concat(deposit ? [{ method: 'adiantamento' as never, amount: deposit }] : []),
           ...(sale.order ? { orderId: sale.order.id } : {}),
           fiado: pay.fiado?{...pay.fiado,customerId:realCustomers.find(c=>c.name===pay.fiado?.customerId)?.id??pay.fiado.customerId}:null,
           ...(approval ? { approval } : {}),
@@ -383,7 +396,7 @@ export default function App() {
     if(finalizing.current||recovering)return false;
     finalizing.current=true;
     try {
-    const received = pay.payments.reduce((n, p) => n + (p.method === 'dinheiro' ? pay.cashReceived : p.amount), 0);
+    const received = deposit + pay.payments.reduce((n, p) => n + (p.method === 'dinheiro' ? pay.cashReceived : p.amount), 0);
     let number = sale.number;
     if (session.online) {
       const official = await recordSale(pay);
@@ -394,7 +407,7 @@ export default function App() {
       sale: { ...sale, number },
       products: sale.lines.flatMap(l=>{const p=CATALOG_BY_ID.get(l.productId);return p?[p]:[]}),
       method: pay.payments[0]?.method ?? method,
-      payments: pay.payments.map((p) => ({ method: p.method, amount: p.amount })),
+      payments: [...(deposit ? [{ method: 'adiantamento' as PaymentMethod, amount: deposit }] : []), ...pay.payments.map((p) => ({ method: p.method, amount: p.amount }))],
       installments: pay.cardPlan?.installments,
       subtotal: totals.subtotal,
       discount: totals.discount,
@@ -561,12 +574,13 @@ export default function App() {
                 >%</button>
               </div>
             </div>
+            {deposit > 0 && <div className="sum-row discount-applied"><span>Sinal já pago</span><span>− {formatBRL(deposit)}</span></div>}
             {totals.discount > 0 && (
               <div className="sum-row discount-applied"><span>Desconto aplicado</span><span>− {formatBRL(totals.discount)}</span></div>
             )}
             <div className="total">
               <span>Total a pagar</span>
-              <strong data-testid="total">{formatBRL(totals.total)}</strong>
+              <strong data-testid="total">{formatBRL(toPay)}</strong>
             </div>
           </div>
 
@@ -609,7 +623,7 @@ export default function App() {
       {modal === 'pay' && (
         <PaymentDialog
           checkoutId={checkoutId}
-          total={totals.total}
+          total={toPay}
           initialMethod={method}
           customer={sale.customer}
           settings={paymentSettings}
@@ -617,6 +631,7 @@ export default function App() {
           onConfirm={finalize}
         />
       )}
+      {modal === 'settle' && sale.order && <Modal title={`Fechar OS ${sale.order.number}`} onClose={() => { setModal(null); if (session.online && localStorage.getItem(storageKey + ':pending')) setPendingReview(true); }} footer={<><button className="btn" onClick={() => { localStorage.removeItem(storageKey + ':pending'); saleCommandId.current = null; setModal(null); }}>Voltar</button><button className="btn primary" data-autofocus data-testid="fechar-os" onClick={() => void finalize({ payments: [], total: 0, cashReceived: 0, change: 0 } as unknown as CheckoutResult)}>Fechar venda</button></>}><p>O cliente já pagou {formatBRL(deposit)}. Não há valor a receber.</p></Modal>}
       {needsShift && modal === null && (
         <OpenShiftDialog operator={OPERATOR} onLogout={session.logout} onOpened={() => { void cash.refresh(); setToast('Caixa aberto. Boas vendas!'); }} />
       )}
@@ -636,7 +651,7 @@ export default function App() {
       {modal === 'close-shift' && cash.info?.shift && (
         <CloseShiftDialog info={cash.info} onClose={() => setModal(null)} onClosed={() => { setModal(null); void cash.refresh(); }} />
       )}
-      {modal === 'orders' && <OrdersDialog orders={orders} online={session.online} catalog={PRODUCTS} byId={CATALOG_BY_ID} customers={customers} canCancel={!session.online||!!session.user?.effectivePermissions.includes('cancel')} onCharge={chargeOrder} onClose={() => setModal(null)} />}
+      {modal === 'orders' && <OrdersDialog orders={orders} storeName={store.name} catalog={PRODUCTS} byId={CATALOG_BY_ID} customers={customers} can={(p) => !session.online || !!session.user?.effectivePermissions.includes(p)} onCharge={chargeOrder} onClose={() => setModal(null)} />}
       {modal === 'cancel' && (
         <Modal
           title="Cancelar venda?"
@@ -653,7 +668,7 @@ export default function App() {
         <Modal title="Vendas suspensas" onClose={() => setModal(null)}>
           <ul className="suspended-list">
             {suspended.map((s) => {
-              const t = computeTotals(s, CATALOG_BY_ID);
+              const t = computeTotals(s, agreedCatalog(BASE_BY_ID, s.order?.prices));
               return (
                 <li key={s.number}>
                   <div><b>{saleNo(s.number)}</b><small>{s.customer} · {t.itemCount} itens</small></div>
@@ -753,7 +768,7 @@ function ReceiptView({ r, store }: { r: Receipt; store: StoreProfile }) {
       {r.discount > 0 && <div className="r-line"><span>Desconto</span><span>− {formatBRL(r.discount)}</span></div>}
       <div className="r-line"><b>TOTAL</b><b>{formatBRL(r.total)}</b></div>
       {(r.payments ?? [{ method: r.method, amount: r.received }]).map((p, i) => (
-        <div key={i} className="r-line"><span>{METHOD_LABEL[p.method] ?? p.method}{p.method === 'credito' && r.installments && r.installments > 1 ? ` (${r.installments}x)` : ''}</span><span>{formatBRL(p.method === 'dinheiro' && r.payments ? p.amount + r.change : p.amount)}</span></div>
+        <div key={i} className="r-line"><span>{METHOD_LABEL[p.method] ?? 'Sinal já pago'}{p.method === 'credito' && r.installments && r.installments > 1 ? ` (${r.installments}x)` : ''}</span><span>{formatBRL(p.method === 'dinheiro' && r.payments ? p.amount + r.change : p.amount)}</span></div>
       ))}
       {r.change > 0 && <div className="r-line"><span>Troco</span><span>{formatBRL(r.change)}</span></div>}
     </div>
