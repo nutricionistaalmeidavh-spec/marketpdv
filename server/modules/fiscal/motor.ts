@@ -2,7 +2,7 @@
 // Sem os arquivos da nota fiscal instalados, o resto do sistema funciona igual.
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Db } from '../../db.ts';
 import { getSetting } from '../../db.ts';
@@ -54,7 +54,8 @@ function run(ponte: string, lib: string, calls: Call[], cwd: string, timeout: nu
       try { const r = JSON.parse(text.slice(at + MARK.length)) as { calls: Answer[]; falha?: string }; if (r.falha) fail(new Error(r.falha)); else ok(r.calls); } catch { fail(new Error('Resposta inválida da biblioteca fiscal')); }
     });
     child.stdin!.on('error', () => {});
-    child.stdin!.end(JSON.stringify({ lib, calls }));
+    // No Windows a DLL fica ao lado da ponte: o nome basta.
+    child.stdin!.end(JSON.stringify({ lib: win ? basename(lib) : lib, calls }));
   });
 }
 
@@ -85,15 +86,17 @@ export function createEngine(db: () => Db, dir = engineDir()): Engine {
     mkdirSync(work, { recursive: true, mode: 0o700 });
     const ini = join(work, `acbr-${process.pid}-${Math.random().toString(36).slice(2)}.ini`), nfe = prefix === 'NFE', section = nfe ? 'NFe' : 'NFSe';
     const set = (s: string, k: string, v: string | number): Call => ({ fn: prefix + '_ConfigGravarValor', args: [s, k, String(v)] });
+    // A biblioteca não entende acento no caminho do Windows (C:\\Users\\José): tudo vai relativo à pasta de trabalho.
+    const at = (p: string) => { const r = relative(work, p); return isAbsolute(r) ? p : r; };
     const csc = getSetting<{ id: string; value: string } | null>(db(), 'fiscal.csc', null), ssl = win ? [3, 2] : [1, 3];
     const config: Call[] = [
-      { fn: prefix + '_Inicializar', args: [ini, ''] }, set('Principal', 'TipoResposta', 2), set('Principal', 'LogNivel', 0),
+      { fn: prefix + '_Inicializar', args: [at(ini), ''] }, set('Principal', 'TipoResposta', 2), set('Principal', 'LogNivel', 0),
       set('DFe', 'SSLCryptLib', ssl[0]), set('DFe', 'SSLHttpLib', ssl[1]), set('DFe', 'SSLXmlSignLib', 4), set('DFe', 'UF', ref.uf), set('DFe', 'TimeZone.Modo', 2), set('DFe', 'TimeZone.Str', zoneText(ref.uf)),
-      ...(c ? [set('DFe', 'ArquivoPFX', c.file), set('DFe', 'Senha', c.pass)] : []),
+      ...(c ? [set('DFe', 'ArquivoPFX', at(c.file)), set('DFe', 'Senha', c.pass)] : []),
       set(section, 'Ambiente', ref.env === 'producao' ? 0 : 1), set(section, 'SSLType', 5), set(section, 'Timeout', 30_000), set(section, 'SalvarGer', 0), set(section, 'SalvarWS', 0), set(section, 'SalvarArq', 0),
       ...(nfe
-        ? [set(section, 'PathSchemas', join(f.schemas, 'NFe')), set(section, 'ModeloDF', ref.kind === 'nfce' ? 1 : 0), set(section, 'VersaoDF', 3), set(section, 'FormaEmissao', ref.doc?.offline ? 8 : 0), set(section, 'VersaoQRCode', csc ? 2 : 3), ...(csc ? [set(section, 'IdCSC', csc.id), set(section, 'CSC', csc.value)] : [])]
-        : [set(section, 'PathSchemas', join(f.schemas, 'NFSe')), set(section, 'LayoutNFSe', 3), ...(ref.doc ? [set(section, 'CodigoMunicipio', ref.doc.issuer.cityCode), set(section, 'Emitente.CNPJ', ref.doc.issuer.cnpj), set(section, 'Emitente.RazSocial', ref.doc.issuer.name)] : [])]),
+        ? [set(section, 'PathSchemas', at(join(f.schemas, 'NFe'))), set(section, 'ModeloDF', ref.kind === 'nfce' ? 1 : 0), set(section, 'VersaoDF', 3), set(section, 'FormaEmissao', ref.doc?.offline ? 8 : 0), set(section, 'VersaoQRCode', csc ? 2 : 3), ...(csc ? [set(section, 'IdCSC', csc.id), set(section, 'CSC', csc.value)] : [])]
+        : [set(section, 'PathSchemas', at(join(f.schemas, 'NFSe'))), set(section, 'LayoutNFSe', 3), ...(ref.doc ? [set(section, 'CodigoMunicipio', ref.doc.issuer.cityCode), set(section, 'Emitente.CNPJ', ref.doc.issuer.cnpj), set(section, 'Emitente.RazSocial', ref.doc.issuer.name)] : [])]),
     ];
     try {
       const all = await run(f.ponte, nfe ? f.nfe : f.nfse, [...config, ...calls], work, timeout), bad = all.find((a, n) => a.ret !== 0 && n < config.length);
