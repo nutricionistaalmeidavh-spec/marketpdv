@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 $src = (Resolve-Path $Fontes).Path
 $out = [IO.Path]::GetFullPath((Join-Path (Get-Location) $Saida))
 function Run([string]$exe, [string[]]$params) { & $exe @params; if ($LASTEXITCODE -ne 0) { throw "$exe falhou ($LASTEXITCODE)" } }
-$laz = @((Get-Command lazbuild -ErrorAction SilentlyContinue).Source, 'C:\lazarus\lazbuild.exe', 'C:\tools\lazarus\lazbuild.exe') | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+$laz = @('C:\lazarus\lazbuild.exe', 'C:\tools\lazarus\lazbuild.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (!$laz) { throw 'Lazarus não encontrado' }
 $fpc = Get-ChildItem (Join-Path (Split-Path $laz) 'fpc') -Filter fpc.exe -Recurse | Where-Object { $_.FullName -match 'x86_64-win64' } | Select-Object -First 1
 if (!$fpc) { throw 'FPC x64 não encontrado' }
