@@ -1,7 +1,8 @@
 import type { CategoryId, Product } from '../domain/types.ts';
+import { SERVICOS_CATEGORIES, SERVICOS_PRODUCTS } from './catalog-servicos.ts';
 
 /** Catálogo de demonstração com marcas e códigos fictícios. */
-export const CATEGORIES: { id: CategoryId; label: string }[] = [
+const MERCADO_CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'mercearia', label: 'Mercearia' },
   { id: 'bebidas', label: 'Bebidas' },
   { id: 'higiene', label: 'Higiene e Beleza' },
@@ -13,7 +14,7 @@ export const CATEGORIES: { id: CategoryId; label: string }[] = [
   { id: 'pet', label: 'Pet Shop' },
 ];
 
-export const PRODUCTS: Product[] = [
+const MERCADO_PRODUCTS: Product[] = [
   { id: 'p01', ean: '7891000243218', name: 'Refrigerante Cola', detail: '2 L', category: 'bebidas', price: 899, salesRank: 1 },
   { id: 'p02', ean: '7898080640018', name: 'Leite Integral Serrano', detail: '1 L', category: 'frios', price: 479, salesRank: 2 },
   { id: 'p03', ean: '7898505180014', name: 'Arroz Branco Tipo 1', detail: '5 kg', category: 'mercearia', price: 2790, salesRank: 3 },
@@ -35,5 +36,10 @@ export const PRODUCTS: Product[] = [
   { id: 'p19', ean: '7891024134702', name: 'Creme Dental Menta', detail: '90 g', category: 'higiene', price: 459, salesRank: 19 },
   { id: 'p20', ean: '7896045104383', name: 'Pão Francês', detail: 'kg', category: 'padaria', price: 1599, salesRank: 20 },
 ];
+
+/** `?demo=1&edicao=servicos` abre a demonstração da edição Loja e Serviços. */
+export const DEMO_SERVICOS = new URLSearchParams((globalThis as { location?: { search: string } }).location?.search ?? '').get('edicao') === 'servicos';
+export const CATEGORIES = DEMO_SERVICOS ? SERVICOS_CATEGORIES : MERCADO_CATEGORIES;
+export const PRODUCTS = DEMO_SERVICOS ? SERVICOS_PRODUCTS : MERCADO_PRODUCTS;
 
 export const CATALOG_BY_ID = new Map(PRODUCTS.map((p) => [p.id, p]));

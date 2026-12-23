@@ -19,6 +19,7 @@ import { previousPeriod } from '../relatorios/analise.ts';
 import type { SaleRecord } from '../relatorios/tipos.ts';
 import { isDemo, loadFinance, loadProgress, loadSales, saveFinance, saveProgress, today as getToday } from './store.ts';
 
+import { useStore } from '../edicao/useStore.ts';
 import {Backups} from './Backups.tsx';
 import {Operacao} from './Operacao.tsx';
 const TABS = [
@@ -54,6 +55,7 @@ function tabFromHash(): Tab {
 export default function GestaoApp() {
   const session = useSession();
   const online = session.online;
+  useStore(online);
   const perms=useMemo(()=>new Set(session.user?.effectivePermissions??[]),[session.user]);
   useEffect(()=>{if(!online)return;const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:invalidateReads});return()=>rt.stop();},[online]);
   const today = useMemo(getToday, []);
@@ -177,7 +179,7 @@ export default function GestaoApp() {
               <HelpCircle size={18} />
             </button>
           )}
-          <a className="btn" href={isDemo() ? './?demo=1' : location.pathname}><ArrowLeft size={15} />Voltar ao caixa</a>
+          <a className="btn" href={isDemo() ? './' + location.search : location.pathname}><ArrowLeft size={15} />Voltar ao caixa</a>
         </div>
       </header>
 

@@ -12,6 +12,7 @@ export interface Product {
   detail: string; // embalagem/volume, ex.: "2 L", "5 kg"
   category: CategoryId;
   price: Cents;
+  service?: boolean;
   salesRank: number; // menor = mais vendido
 }
 
@@ -29,4 +30,6 @@ export interface Sale {
   customer: string;
   lines: CartLine[];
   discount: Discount;
+  /** Ordem de serviço que está sendo cobrada nesta venda. */
+  order?: { id: string; number: number; technician: string };
 }

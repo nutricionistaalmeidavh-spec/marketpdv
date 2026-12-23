@@ -32,7 +32,7 @@ registerRoute({
   permission: 'stock',
   handler: ({ db, url }) => {
     const sku = url.searchParams.get('sku');
-    const catalog = repo.loadCatalog(db,sku?[sku]:undefined);
+    const catalog = repo.loadCatalog(db,sku?[sku]:undefined).filter((p) => !p.service);
     if (sku) {
       if (!catalog.some((p) => p.id === sku)) throw new AppError(404, 'Produto não encontrado');
       const book = repo.loadStock(db, [sku]);

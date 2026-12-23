@@ -91,17 +91,17 @@ export function loadCatalog(db: Db, ids?: readonly string[]): CatalogProduct[] {
   }
   return (db.prepare('SELECT * FROM products'+productWhere+' ORDER BY name').all(...args) as Row[]).map(r=>({
     id:r.id,code:r.code,eans:eans.get(r.id)??[],name:r.name,detail:r.detail,category:r.category,price:r.price,cost:r.cost,
-    unit:r.unit,minStock:r.min_stock,active:r.active===1,parentId:r.parent_id,tracksLots:r.tracks_lots===1,
+    unit:r.unit,minStock:r.min_stock,active:r.active===1,parentId:r.parent_id,tracksLots:r.tracks_lots===1,service:r.is_service===1,
   }));
 }
 
 export function saveProduct(db: Db, p: CatalogProduct, now: number): void {
   db.prepare(
-    `INSERT INTO products(id,code,name,detail,category,price,cost,unit,min_stock,active,parent_id,tracks_lots,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
+    `INSERT INTO products(id,code,name,detail,category,price,cost,unit,min_stock,active,parent_id,tracks_lots,is_service,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
      ON CONFLICT(id) DO UPDATE SET code=excluded.code,name=excluded.name,detail=excluded.detail,category=excluded.category,price=excluded.price,cost=excluded.cost,
-     unit=excluded.unit,min_stock=excluded.min_stock,active=excluded.active,parent_id=excluded.parent_id,tracks_lots=excluded.tracks_lots,updated_at=excluded.updated_at
-     WHERE (products.code,products.name,products.detail,products.category,products.price,products.cost,products.unit,products.min_stock,products.active,products.parent_id,products.tracks_lots) IS NOT (excluded.code,excluded.name,excluded.detail,excluded.category,excluded.price,excluded.cost,excluded.unit,excluded.min_stock,excluded.active,excluded.parent_id,excluded.tracks_lots)`,
-  ).run(p.id, p.code, p.name, p.detail, p.category, p.price, p.cost, p.unit, p.minStock, p.active ? 1 : 0, p.parentId ?? null, p.tracksLots ? 1 : 0, now);
+     unit=excluded.unit,min_stock=excluded.min_stock,active=excluded.active,parent_id=excluded.parent_id,tracks_lots=excluded.tracks_lots,is_service=excluded.is_service,updated_at=excluded.updated_at
+     WHERE (products.code,products.name,products.detail,products.category,products.price,products.cost,products.unit,products.min_stock,products.active,products.parent_id,products.tracks_lots,products.is_service) IS NOT (excluded.code,excluded.name,excluded.detail,excluded.category,excluded.price,excluded.cost,excluded.unit,excluded.min_stock,excluded.active,excluded.parent_id,excluded.tracks_lots,excluded.is_service)`,
+  ).run(p.id, p.code, p.name, p.detail, p.category, p.price, p.cost, p.unit, p.minStock, p.active ? 1 : 0, p.parentId ?? null, p.tracksLots ? 1 : 0, p.service ? 1 : 0, now);
   // EANs são cadastro (não movimento): a lista é substituída por um conjunto novo.
   const current = (db.prepare('SELECT ean FROM product_eans WHERE product_id = ?').all(p.id) as Row[]).map((r) => r.ean as string);
   const del = db.prepare('DELETE FROM product_eans WHERE ean = ?');

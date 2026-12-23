@@ -47,7 +47,7 @@ export function runReturn(ctx:CommandContext,d:ReturnType<typeof parse>){
  }
  // Aloca a devolução na ordem dos lotes originais; itens sem reposição também consomem sua parcela.
  for(const line of p.lines){
-   if(!line.restock)continue;
+   if(!line.restock||db.prepare('SELECT 1 FROM products WHERE id=? AND is_service=1').get(line.sku))continue;
    let skip=prior.flatMap(r=>r.lines).filter(x=>x.itemId===line.itemId).reduce((n,x)=>n+x.qty,0),left=line.qty;
    const moves=db.prepare("SELECT * FROM stock_moves WHERE ref=? AND sku=? AND kind='venda' ORDER BY at,rowid").all(d.saleId,line.sku);
    const insert=db.prepare("INSERT INTO stock_moves(id,sku,kind,qty,unit_cost,lot_id,reason,ref,at,user_id) VALUES(?,?,'devolucao_cliente',?,?,?,?,?,?,?)");

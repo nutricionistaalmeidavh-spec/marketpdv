@@ -13,6 +13,8 @@ import { loadCatalog, loadStockSnapshot, loadPromotions } from '../modules/p1/re
 import { activePromotions,promotionDiscounts } from '../../src/features/promotions/promotions.ts';
 import { allocateCents } from '../../src/features/shared/rules.ts';
 import { lancarComissaoVenda,estornarComissao,listSellers } from './diferenciais.ts';
+import { billOrder, reopenOrderOfSale } from '../modules/servicos/repo.ts';
+import { storeProfile } from './servicos.ts';
 import { getLicense } from '../modules/licenca/instancia.ts';
 
 /** Formas aceitas (P1: crédito, débito e fiado). A coluna é TEXT: novas formas não pedem migration. */
@@ -28,6 +30,8 @@ export interface SaleInput {
   payments: { method: string; amount: number }[];
   /** Obrigatório quando há pagamento em fiado: cliente cadastrado (id ou nome) e vencimento. */
   fiado: { customerId: string; due: string } | null;
+  /** Ordem de serviço cobrada nesta venda. */
+  orderId: string | null;
 }
 
 /** Total da linha: preço unitário (centavos) × quantidade (milésimos), arredondado. */
@@ -58,7 +62,8 @@ export function parseSale(v: unknown): SaleInput {
   const f = d.fiado as Record<string, unknown> | null | undefined;
   check(f == null || (typeof f.customerId === 'string' && typeof f.due === 'string'), 'Fiado inválido');
   const fiado = f ? { customerId: f.customerId as string, due: f.due as string } : null;
-  return { customer, sellerId:typeof d.sellerId==='string'?d.sellerId:null, items, discount: (d.discount as number | undefined) ?? 0, payments, fiado };
+  check(d.orderId == null || (typeof d.orderId === 'string' && d.orderId.length <= 64), 'Ordem de serviço inválida');
+  return { orderId: (d.orderId as string | null | undefined) ?? null, customer, sellerId:typeof d.sellerId==='string'?d.sellerId:null, items, discount: (d.discount as number | undefined) ?? 0, payments, fiado };
 }
 
 export function saleTotals(s: SaleInput) {
@@ -144,7 +149,8 @@ registerCommand<SaleInput, SaleSummary>({
       const discounts=s.discount?allocateCents(gross,s.discount):gross.map(()=>0);
       lancarComissaoVenda(db,{saleId:id,sellerId:seller,itens:products.map((p,n)=>({category:p.category,netCents:gross[n]-discounts[n]})),now});
     }
-    enqueueReceipt(db,id,{store:{name:'MarketPDV'},number,at:new Date(now),operator:user.name,customer:s.customer??undefined,lines:s.items.map((i,n)=>({name:[products[n].name,products[n].detail].filter(Boolean).join(' '),qty:i.qty,unit:products[n].unit,price:i.unitPrice,total:lineTotal(i.unitPrice,i.qty)})),subtotal:t.subtotal,discount:s.discount,total:t.total,payments:s.payments.map(p=>({label:p.method,amount:p.amount})),change:t.change,fiadoDue:s.fiado?.due},now);
+    enqueueReceipt(db,id,{store:{name:storeProfile(db).name},number,at:new Date(now),operator:user.name,customer:s.customer??undefined,lines:s.items.map((i,n)=>({name:[products[n].name,products[n].detail].filter(Boolean).join(' '),qty:i.qty,unit:products[n].unit,price:i.unitPrice,total:lineTotal(i.unitPrice,i.qty)})),subtotal:t.subtotal,discount:s.discount,total:t.total,payments:s.payments.map(p=>({label:p.method,amount:p.amount})),change:t.change,fiadoDue:s.fiado?.due},now);
+    if (s.orderId) billOrder(db, s.orderId, id, now);
     consumeCheckoutPix(db,commandId,id);consumePoint(db,commandId,id);
     return { id, number, total: t.total, change: t.change, createdAt: now, shortages };
   },
@@ -186,6 +192,7 @@ registerCommand({
     if(sale.total>0)estornarComissao(db,{saleId:d.saleId,devolucaoId:'cancel:'+d.saleId,devolvidoCents:sale.total,now});
     db.prepare('INSERT INTO sale_cancellations(sale_id,reason,user_id,user_name,approved_by,created_at) VALUES(?,?,?,?,?,?)')
       .run(d.saleId, d.reason, user.id, user.name, approvedBy?.name ?? null, now);
+    reopenOrderOfSale(db, d.saleId, now);
     return { saleId: d.saleId, number: sale.number, cancelled: true };
   },
   entity: (_d, r) => 'venda:' + r.number,

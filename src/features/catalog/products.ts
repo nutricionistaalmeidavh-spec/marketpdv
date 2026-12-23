@@ -28,6 +28,8 @@ export interface CatalogProduct {
   parentId?: string | null;
   /** Rastreia lotes e validade (FEFO). */
   tracksLots?: boolean;
+  /** Mão de obra: vende como item, mas não tem estoque. */
+  service?: boolean;
 }
 
 export function validateProduct(p: CatalogProduct, catalog: readonly CatalogProduct[]): CatalogProduct {
@@ -42,6 +44,7 @@ export function validateProduct(p: CatalogProduct, catalog: readonly CatalogProd
   check(Array.isArray(p.eans) && p.eans.length <= 10 && new Set(p.eans).size === p.eans.length, 'EANs repetidos');
   for (const e of p.eans) check(isValidGtin(e), `EAN ${e} inválido (dígito verificador)`);
   if (p.unit === 'kg') check(/^\d{1,5}$/.test(p.code), 'Produto por kg precisa de código numérico de até 5 dígitos (PLU da balança)');
+  check(!p.service || (p.unit === 'un' && !p.tracksLots && !p.parentId), 'Serviço usa unidade "un", sem lote e sem produto pai');
   const others = catalog.filter((o) => o.id !== p.id);
   check(!others.some((o) => o.code.toLowerCase() === p.code.toLowerCase()), `Código ${p.code} já usado`);
   for (const e of p.eans) {
@@ -52,7 +55,7 @@ export function validateProduct(p: CatalogProduct, catalog: readonly CatalogProd
     const parent = others.find((o) => o.id === p.parentId);
     check(parent && !parent.parentId, 'Produto pai inválido para a variante');
   }
-  return { ...p, name: p.name.trim(), detail: p.detail.trim(), category: p.category.trim(), parentId: p.parentId ?? null };
+  return { ...p, name: p.name.trim(), detail: p.detail.trim(), category: p.category.trim(), parentId: p.parentId ?? null, service: p.service === true, minStock: p.service ? 0 : p.minStock };
 }
 
 export function upsertProduct(catalog: readonly CatalogProduct[], p: CatalogProduct): CatalogProduct[] {

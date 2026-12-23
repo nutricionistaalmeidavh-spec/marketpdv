@@ -103,7 +103,7 @@ export function applySaleEffects(ctx: Pick<CommandContext, 'db' | 'user' | 'now'
       repo.saveReceivables(ctx.db,rs,addReceivable(rs,customer,{id,saleId:s.saleId,amount:fiado,due:s.fiado.due},ctx.now));
       linkAccount(ctx.db,ctx.user.id,ctx.now,id,{kind:'receber',category:'fiado',name:'Fiado de venda',party:customer.name,amount:fiado,due:s.fiado.due});
     }
-    const known = new Set(repo.loadCatalog(ctx.db,s.items.map(i=>i.productId)).map((p) => p.id));
+    const known = new Set(repo.loadCatalog(ctx.db,s.items.map(i=>i.productId)).filter((p) => !p.service).map((p) => p.id)); // serviço não baixa estoque
     const lines = s.items.filter((i) => known.has(i.productId)).map((i) => ({ sku: i.productId, qty: i.qty }));
     const stock = repo.loadStockSnapshot(ctx.db, [...new Set(lines.map((l) => l.sku))]);
     const r = issueSale(stock, s.saleId, lines, localDate(ctx.now), ctx.now);
@@ -137,6 +137,7 @@ registerCommand({
   run: ({ db, now }, p) => {
     const next = rules(() => upsertProduct(repo.loadCatalog(db), p));
     const saved = next.find((x) => x.id === p.id)!;
+    if (saved.service && db.prepare('SELECT 1 FROM stock_balance WHERE sku = ? AND qty <> 0').get(saved.id)) throw ruleError('Zere o estoque antes de transformar o produto em serviço');
     repo.saveProduct(db, saved, now);
     return saved;
   },
@@ -168,7 +169,9 @@ function withStock<R>(ctx: CommandContext, skus: string[], fn: (b: ReturnType<ty
   return out;
 }
 const requireSku = (db: Db, sku: unknown) => {
-  if (typeof sku !== 'string' || !db.prepare('SELECT 1 FROM products WHERE id = ?').get(sku)) throw ruleError('Produto não encontrado');
+  const p = typeof sku === 'string' ? db.prepare('SELECT is_service FROM products WHERE id = ?').get(sku) : undefined;
+  if (typeof sku !== 'string' || !p) throw ruleError('Produto não encontrado');
+  if (p.is_service) throw ruleError('Serviço não tem estoque');
   return sku;
 };
 
@@ -220,7 +223,10 @@ registerCommand({
   action: 'purchase.save',
   permission: 'stock',
   parse: (v) => obj(v),
-  run: (ctx, p) => withPurchases(ctx, (b) => savePurchase(b, p as Parameters<typeof savePurchase>[1], ctx.now), (b) => b.purchases.find((x) => x.id === p.id)),
+  run: (ctx, p) => {
+    if (Array.isArray(p.lines) && repo.loadCatalog(ctx.db, p.lines.map((l: { sku?: unknown }) => String(l?.sku))).some((x) => x.service)) throw ruleError('Serviço não entra em pedido de compra');
+    return withPurchases(ctx, (b) => savePurchase(b, p as Parameters<typeof savePurchase>[1], ctx.now), (b) => b.purchases.find((x) => x.id === p.id));
+  },
   entity: (d) => d.id,
 });
 

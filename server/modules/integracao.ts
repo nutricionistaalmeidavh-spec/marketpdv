@@ -19,7 +19,7 @@ export const defaultPorts: Required<Ports> = {
     const products = new Map(repo.loadCatalog(db,adjustments.map(a=>a.productId)).map(p=>[p.id,p]));
     for (const a of adjustments) {
       const p = products.get(a.productId);
-      if (!p?.active) throw ruleError('Produto inexistente ou inativo no inventário');
+      if (!p?.active || p.service) throw ruleError('Produto inexistente ou inativo no inventário');
       const before = repo.loadStockSnapshot(db,[p.id]);
       const target = balance(before,p.id) + a.qtyMilli;
       if (target < 0) throw ruleError('Contagem negativa');
@@ -37,7 +37,7 @@ export const defaultPorts: Required<Ports> = {
     const today=localDate(Date.now());
     const dates=Array.from({length:days},(_,i)=>addDays(today,i-days+1));
     const indices=new Map(dates.map((d,i)=>[d,i]));
-    const catalog=repo.loadCatalog(db).filter(p=>p.active);
+    const catalog=repo.loadCatalog(db).filter(p=>p.active&&!p.service);
     const book=repo.loadStockSnapshot(db,catalog.map(p=>p.id));
     const daily=new Map(catalog.map(p=>[p.id,Array<number>(days).fill(0)]));
     for(const sale of loadSales(db,timestamp(dates[0]),timestamp(addDays(today,1)))) {

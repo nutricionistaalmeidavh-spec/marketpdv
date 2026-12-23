@@ -4,3 +4,4 @@ import './operacao.ts';
 import './rede.ts';
 import './financeiro.ts';
 import './peripherals.ts';
+import './servicos.ts';

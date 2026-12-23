@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banknote, Bell, ChartNoAxesColumn, Check, ChevronDown, CreditCard,
   Diamond, Keyboard, Minus, Package, Pause, Printer, Settings, ShoppingCart, Square, Tag,
-  User, UserPlus, Users, Wallet, X, RotateCcw,Undo2,
+  User, UserPlus, Users, Wallet, X, RotateCcw,Undo2, HardHat,
 } from 'lucide-react';
-import { CATALOG_BY_ID as DEMO_CATALOG, CATEGORIES as DEMO_CATEGORIES, PRODUCTS as DEMO_PRODUCTS } from './data/catalog.ts';
+import { CATALOG_BY_ID as DEMO_CATALOG, CATEGORIES as DEMO_CATEGORIES, DEMO_SERVICOS, PRODUCTS as DEMO_PRODUCTS } from './data/catalog.ts';
 import {
   addItem, change, computeTotals, lineSubtotal, newSale, NO_DISCOUNT, removeItem, setDiscount, setQty,
 } from './domain/cart.ts';
@@ -27,6 +27,10 @@ import type { CheckoutResult } from './features/payments/checkout.ts';
 import { METHOD_LABEL } from './features/cash/shift.ts';
 import { CashMoveDialog, CloseShiftDialog, OpenShiftDialog, useShift } from './features/cash/CashDialogs.tsx';
 
+import { useStore } from './features/edicao/useStore.ts';
+import { EDITIONS, type StoreProfile } from './features/edicao/edicao.ts';
+import { OrdersDialog, useOrders } from './features/servicos/OrdersDialog.tsx';
+import type { ServiceOrder } from './features/servicos/ordens.ts';
 import type { CatalogProduct } from './features/catalog/products.ts';
 import {reconcileCatalog,projectCatalog} from './features/catalog/stable.ts';
 import { resolveScan } from './features/catalog/products.ts';
@@ -63,6 +67,7 @@ interface Persisted {
 
 function demoState(): Persisted {
   let sale = newSale(154);
+  if (DEMO_SERVICOS) return { sale, suspended: [], nextNumber: 155, lastReceipt: null, customers: CUSTOMERS_DEFAULT };
   sale = addItem(sale, 'p01');
   sale = addItem(sale, 'p03');
   sale = addItem(sale, 'p02', 2);
@@ -81,7 +86,7 @@ function loadState(key: string): Persisted {
 
 const saleNo = (n: number) => `Nº ${String(n).padStart(6, '0')}`;
 
-type ModalKind = null | 'pay' | 'cancel' | 'shortcuts' | 'receipt' | 'customer' | 'suspended' | 'cash-menu' | 'suprimento' | 'sangria' | 'close-shift';
+type ModalKind = null | 'pay' | 'cancel' | 'shortcuts' | 'receipt' | 'customer' | 'suspended' | 'cash-menu' | 'suprimento' | 'sangria' | 'close-shift' | 'orders';
 
 declare global {
   interface Window {
@@ -91,6 +96,9 @@ declare global {
 
 export default function App() {
   const session = useSession();
+  const store = useStore(session.online);
+  const servicesOn = EDITIONS[store.edition].services;
+  const orders = useOrders(session.online, servicesOn);
   const OPERATOR = session.user?.name ?? OPERATOR_LOCAL;
   const storageKey = STORAGE_KEY + ':' + (session.user?.id ?? 'demo');
   const [state, setState] = useState<Persisted>(()=>loadState(storageKey));
@@ -99,9 +107,11 @@ export default function App() {
   const [promotions,setPromotions]=useState<PromoRule[]>([]);
   const [ready,setReady]=useState(!session.online);
   const [settings,setSettings]=useState<PaymentSettings>(()=>session.online?{...loadPaymentSettings(),pix:null,applyFees:false}:loadPaymentSettings());
+  const reloadOrders=orders.reload;
   const reloadBusy=useRef(false),dirty=useRef(new Set<string>()),refreshFailed=useRef(false);
   const reload = useCallback(async(topics:Topic[]|'tudo'='tudo')=>{
     if(!session.online)return;
+    if(topics==='tudo'||topics.includes('vendas'))void reloadOrders();
     const all=topics==='tudo'||refreshFailed.current;
     if(all||topics.includes('produtos'))dirty.current.add('products');
     if(all||topics.includes('precos')){dirty.current.add('products');dirty.current.add('promotions');}
@@ -123,7 +133,7 @@ export default function App() {
       refreshFailed.current=false;setReady(true);
     }catch(e){refreshFailed.current=true;setReady(false);dirty.current.clear();setToast((e as Error).message);}
     finally{reloadBusy.current=false;}
-  },[session.online]);
+  },[session.online,reloadOrders]);
   useEffect(()=>{
     if(!session.online)return;
     const firstLoad=setTimeout(()=>void reload(),500);
@@ -304,6 +314,19 @@ export default function App() {
     setToast(`Venda ${saleNo(n)} retomada`);
   }
 
+  /** Leva os itens da OS para o caixa. O preço é o do catálogo no momento da cobrança. */
+  function chargeOrder(o: ServiceOrder) {
+    if(session.online&&localStorage.getItem(storageKey+':pending')){setToast('Confira o pagamento pendente antes de cobrar uma OS');return;}
+    if (hasItems) { setToast('Finalize ou suspenda a venda atual antes de cobrar uma OS'); return; }
+    if (suspended.some((s) => s.order?.id === o.id)) { setToast(`A OS ${o.number} já está em uma venda suspensa`); return; }
+    if (o.items.some((i) => !CATALOG_BY_ID.has(i.productId))) { setToast('A OS tem item inativo; edite a ordem antes de cobrar'); return; }
+    setHistory([]);
+    updateSale((s) => ({ ...s, customer: o.customer, lines: o.items.map((i) => ({ productId: i.productId, qty: i.qty / 1000 })), discount: NO_DISCOUNT, order: { id: o.id, number: o.number, technician: o.technician } }));
+    resetDiscountInputs();
+    setModal(null);
+    setToast(`OS ${o.number} no caixa`);
+  }
+
   function confirmCancel() {
     if(session.online&&localStorage.getItem(storageKey+':pending')){setModal(null);setToast('Confira o pagamento pendente antes de cancelar');return;}
     setHistory([]);setState((st) => ({ ...st, sale: { ...newSale(st.sale.number) } }));
@@ -333,6 +356,7 @@ export default function App() {
           discount: totals.discount,
           // Dinheiro vai com o valor entregue (o servidor calcula o troco); cartão/Pix/fiado pelo valor base.
           payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base })),
+          ...(sale.order ? { orderId: sale.order.id } : {}),
           fiado: pay.fiado?{...pay.fiado,customerId:realCustomers.find(c=>c.name===pay.fiado?.customerId)?.id??pay.fiado.customerId}:null,
           ...(approval ? { approval } : {}),
         },
@@ -389,6 +413,7 @@ export default function App() {
     setMethod('dinheiro');
     setModal(null);
     void cash.refresh();
+    void orders.reload();
     setToast(
       `Venda ${saleNo(number)} finalizada` +
         (r.change > 0 ? `. Troco: ${formatBRL(r.change)}` : ''),
@@ -433,11 +458,12 @@ export default function App() {
           <span className="brand-mark"><ShoppingCart size={20} /></span>
           <div>
             <div className="brand-name">Market<span>PDV</span></div>
-            <div className="brand-sub">PDV – Mercado e Conveniência</div>
+            <div className="brand-sub">{servicesOn ? store.name : `PDV – ${EDITIONS[store.edition].label}`}</div>
           </div>
         </div>
         <nav className="mainnav" aria-label="Módulos">
           <button className="nav-item active" aria-current="page"><Wallet size={16} />Caixa</button>
+          {servicesOn && <button className="nav-item" onClick={() => setModal('orders')}><HardHat size={16} />Ordens de serviço{orders.ready > 0 && <span className="nav-count">{orders.ready}</span>}</button>}
           <button className="nav-item" onClick={()=>{location.hash='#/gestao/produtos';}}><Package size={16} />Produtos</button>
           <button className="nav-item" onClick={()=>{location.hash='#/gestao/clientes';}}><Users size={16} />Clientes</button>
           <button className="nav-item" onClick={() => { location.hash = '#/gestao/painel'; }}><ChartNoAxesColumn size={16} />Relatórios</button>
@@ -495,6 +521,7 @@ export default function App() {
               <User size={16} />
               <select id="cliente" value={sale.customer} onChange={(e) => updateSale((s) => ({ ...s, customer: e.target.value }))}>
                 {customers.map((c) => <option key={c}>{c}</option>)}
+                {!customers.includes(sale.customer) && <option>{sale.customer}</option>}
               </select>
             </div>
             <button className="icon-btn outline" aria-label="Novo cliente" onClick={() => setModal('customer')}>
@@ -502,6 +529,12 @@ export default function App() {
             </button>
           </div>
 
+          {sale.order && (
+            <div className="os-origin"><HardHat size={18} />
+              <span><b>OS {sale.order.number}</b>{sale.order.technician ? `Técnico: ${sale.order.technician}` : 'Cobrança de serviço'}</span>
+              <button className="icon-btn" aria-label="Desvincular a OS desta venda" title="Desvincular a OS" onClick={() => updateSale(({ order: _, ...s }) => s)}><X size={15} /></button>
+            </div>
+          )}
           <CartItems lines={sale.lines} catalog={CATALOG_BY_ID} onQty={onQty}/>
 
           <div className="summary">
@@ -603,6 +636,7 @@ export default function App() {
       {modal === 'close-shift' && cash.info?.shift && (
         <CloseShiftDialog info={cash.info} onClose={() => setModal(null)} onClosed={() => { setModal(null); void cash.refresh(); }} />
       )}
+      {modal === 'orders' && <OrdersDialog orders={orders} online={session.online} catalog={PRODUCTS} byId={CATALOG_BY_ID} customers={customers} canCancel={!session.online||!!session.user?.effectivePermissions.includes('cancel')} onCharge={chargeOrder} onClose={() => setModal(null)} />}
       {modal === 'cancel' && (
         <Modal
           title="Cancelar venda?"
@@ -670,7 +704,7 @@ export default function App() {
             <button className="btn primary" onClick={() => window.print()} data-autofocus><Printer size={16} />Imprimir</button>
           </>}
         >
-          <ReceiptView r={lastReceipt} />
+          <ReceiptView r={lastReceipt} store={store} />
         </Modal>
       )}
     </div>
@@ -698,11 +732,11 @@ function CustomerDialog({ onClose, onSave }: { onClose: () => void; onSave: (nam
   );
 }
 
-function ReceiptView({ r }: { r: Receipt }) {
+function ReceiptView({ r, store }: { r: Receipt; store: StoreProfile }) {
   return (
     <div className="receipt" id="cupom">
-      <p className="center"><b>MarketPDV</b><br />Mercado e Conveniência<br />CUPOM NÃO FISCAL</p>
-      <p>{saleNo(r.sale.number)} · {new Date(r.at).toLocaleString('pt-BR')}<br />Cliente: {r.sale.customer}</p>
+      <p className="center"><b>{store.name}</b><br />{EDITIONS[store.edition].label}<br />CUPOM NÃO FISCAL</p>
+      <p>{saleNo(r.sale.number)} · {new Date(r.at).toLocaleString('pt-BR')}<br />Cliente: {r.sale.customer}{r.sale.order && <><br />Ordem de serviço {r.sale.order.number}</>}</p>
       <hr />
       {r.sale.lines.map((l) => {
         const p = r.products?.find(p=>p.id===l.productId) ?? DEMO_CATALOG.get(l.productId);

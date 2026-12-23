@@ -127,3 +127,14 @@ As quatro frentes (P0, P1, P2, P3+P4) foram feitas em paralelo e mescladas na ma
 - [H] Ativação, recuperação de senha e reinstalação com licença real
 - [H] Periféricos físicos homologados (lista de modelos testados no manual)
 - [ ] Manual do cliente, capturas com dados fictícios e página do produto
+
+## Edição Loja e Serviços
+
+| | Item |
+|---|---|
+| [x] | Edição por loja (Mercado ou Loja e Serviços): nome no cupom, cores e módulos, sem alterar instalações existentes |
+| [x] | Serviço sem estoque: fora de saldo, compra, inventário e sugestão |
+| [x] | Ordem de serviço no caixa: cadastro, cobrança única, estorno que reabre a OS |
+| [ ] | Receber do ArtiSys Campo as OS concluídas. Falta no Campo: peças e valores na OS e uma chave de acesso para o PDV |
+| [ ] | Número de série e garantia por item |
+| [ ] | Emissão fiscal: fora desta etapa |

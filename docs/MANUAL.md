@@ -14,6 +14,12 @@
 - Em Gestão > Vendas / estorno consulte pelo número. Devolva quantidade/mercadoria íntegra; confirme o estorno externo. Troca com crédito direto em dinheiro grava a devolução e nova venda juntas. Fiado em aberto reduz saldo; dívida já recebida requer conciliação.
 - Sangria/suprimento e fechamento: use o menu de caixa e conte o dinheiro físico.
 
+## Edição Loja e Serviços
+- Em Gestão > Configurações > Loja, escolha a edição **Loja e Serviços** e informe o nome que sai no cupom. Dá para voltar para Mercado quando quiser: os dados não mudam.
+- Mão de obra: cadastre como produto e marque **É serviço (sem estoque)**.
+- **Ordens de serviço**, no topo do caixa: crie a OS, inclua peças e serviços e toque em **Pronta para cobrar**. Em **Cobrar no caixa**, os itens entram na venda com o preço atual do catálogo.
+- A OS só é cobrada uma vez. Cancelar a venda devolve as peças ao estoque e a OS volta para a fila de cobrança.
+
 ## Gestão
 - Produtos: CSV, EAN, categorias, variantes como produtos filhos, preço e custo; impressão de etiquetas.
 - Estoque: entrada, ajuste, perda, lotes e validade. Compras: fornecedores, pedido e recebimento. Financeiro: contas, recorrências, conciliação OFX e DRE gerencial.
