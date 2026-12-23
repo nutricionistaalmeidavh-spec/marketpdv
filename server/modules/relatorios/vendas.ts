@@ -7,6 +7,8 @@ import type { Db } from '../../db.ts';
 import { CATALOG_BY_ID, CATEGORIES } from '../../../src/data/catalog.ts';
 import type { PayMethod, SaleRecord } from '../../../src/features/relatorios/tipos.ts';
 
+import { depositMethods } from '../servicos/repo.ts';
+
 const CATEGORY_LABEL = new Map<string, string>(CATEGORIES.map((c) => [c.id, c.label]));
 const METHOD: Record<string, PayMethod> = { dinheiro: 'dinheiro', pix: 'pix', cartao: 'credito', credito: 'credito', debito: 'debito', fiado: 'fiado' };
 
@@ -60,7 +62,7 @@ export function loadSales(db: Db, fromMs: number, toMs: number): SaleRecord[] {
     const change = s.change as number;
     let left = change;
     // Troco sai do dinheiro: o relatório mostra o que ficou com a loja em cada forma.
-    const payments = (pays.get(s.id as string) ?? []).map((p) => {
+    const payments = (pays.get(s.id as string) ?? []).flatMap((p) => (p.method === 'adiantamento' ? (depositMethods(db, s.id as string) as Row[]) : [p])).map((p) => {
       const method = METHOD[p.method as string] ?? 'outro';
       let amount = p.amount as number;
       if (method === 'dinheiro' && left > 0) {

@@ -81,6 +81,8 @@ export interface SaleEffectsInput {
   payments: { method: PayMethod; amount: number }[];
   items: { productId: string; qty: number }[];
   fiado?: { customerId: string; due: string } | null;
+  /** Peças de OS: já saíram do estoque na retirada pelo técnico. */
+  delivered?: ReadonlySet<string>;
 }
 
 /**
@@ -91,7 +93,8 @@ export function applySaleEffects(ctx: Pick<CommandContext, 'db' | 'user' | 'now'
   return rules(() => {
     const before = repo.loadCashBook(ctx.db, terminalOf(ctx),false);
     // saleId recém criado, a idempotência é garantida pelo executor e pelo ID único da venda.
-    repo.saveCashBook(ctx.db, before, recordSale(before, terminalOf(ctx), s.saleId, s.payments, ctx.now), ctx.user.id);
+    // Sem pagamento agora: OS quitada só com o sinal, que já entrou no caixa quando foi recebido.
+    if (s.payments.length) repo.saveCashBook(ctx.db, before, recordSale(before, terminalOf(ctx), s.saleId, s.payments, ctx.now), ctx.user.id);
     const fiado = s.payments.filter((p) => p.method === 'fiado').reduce((n, p) => n + p.amount, 0);
     if (fiado) {
       if (!s.fiado) throw new RuleError('Fiado exige cliente cadastrado');
@@ -104,7 +107,7 @@ export function applySaleEffects(ctx: Pick<CommandContext, 'db' | 'user' | 'now'
       linkAccount(ctx.db,ctx.user.id,ctx.now,id,{kind:'receber',category:'fiado',name:'Fiado de venda',party:customer.name,amount:fiado,due:s.fiado.due});
     }
     const known = new Set(repo.loadCatalog(ctx.db,s.items.map(i=>i.productId)).filter((p) => !p.service).map((p) => p.id)); // serviço não baixa estoque
-    const lines = s.items.filter((i) => known.has(i.productId)).map((i) => ({ sku: i.productId, qty: i.qty }));
+    const lines = s.items.filter((i) => known.has(i.productId) && !s.delivered?.has(i.productId)).map((i) => ({ sku: i.productId, qty: i.qty }));
     const stock = repo.loadStockSnapshot(ctx.db, [...new Set(lines.map((l) => l.sku))]);
     const r = issueSale(stock, s.saleId, lines, localDate(ctx.now), ctx.now);
     repo.saveStock(ctx.db, stock, r.book, ctx.user.id);
