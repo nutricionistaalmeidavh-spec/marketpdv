@@ -1,0 +1,35 @@
+import type { CategoryId, Product } from '../domain/types.ts';
+/** Demonstração da edição Loja e Serviços (CFTV): nomes, códigos e preços fictícios. */
+export const SERVICOS_CATEGORIES: { id: CategoryId; label: string }[] = [
+  {id:'cameras',label:'Câmeras'},
+  {id:'gravadores',label:'Gravadores DVR/NVR'},
+  {id:'cabos',label:'Cabos e conectores'},
+  {id:'energia',label:'Fontes e nobreaks'},
+  {id:'rede',label:'Rede e Wi-Fi'},
+  {id:'alarme',label:'Alarmes e sensores'},
+  {id:'acesso',label:'Controle de acesso'},
+  {id:'acessorios',label:'Acessórios'},
+  {id:'servicos',label:'Serviços'},
+];
+export const SERVICOS_PRODUCTS: Product[] = [
+  {id:'p01',ean:'7890000000001',name:'Câmera Bullet Full HD',detail:'2 MP',category:'cameras',price:18990,salesRank:1},
+  {id:'p02',ean:'7890000000002',name:'Câmera Dome Full HD',detail:'2 MP',category:'cameras',price:16990,salesRank:2},
+  {id:'p03',ean:'7890000000003',name:'Câmera IP com áudio',detail:'4 MP',category:'cameras',price:34990,salesRank:3},
+  {id:'p04',ean:'7890000000004',name:'Câmera Wi-Fi externa',detail:'3 MP',category:'cameras',price:28990,salesRank:4},
+  {id:'p05',ean:'7890000000005',name:'DVR 8 canais',detail:'sem HD',category:'gravadores',price:54990,salesRank:5},
+  {id:'p06',ean:'7890000000006',name:'NVR 16 canais IP',detail:'sem HD',category:'gravadores',price:98990,salesRank:6},
+  {id:'p07',ean:'7890000000007',name:'HD para CFTV',detail:'1 TB',category:'gravadores',price:38990,salesRank:7},
+  {id:'p08',ean:'7890000000008',name:'Cabo coaxial bipolar',detail:'rolo 100 m',category:'cabos',price:18900,salesRank:8},
+  {id:'p09',ean:'7890000000009',name:'Cabo de rede Cat5e',detail:'caixa 305 m',category:'cabos',price:42900,salesRank:9},
+  {id:'p10',ean:'7890000000010',name:'Conector BNC',detail:'c/ 10 un.',category:'cabos',price:2990,salesRank:10},
+  {id:'p11',ean:'7890000000011',name:'Fonte 12 V 10 A',detail:'bivolt',category:'energia',price:7990,salesRank:11},
+  {id:'p12',ean:'7890000000012',name:'Nobreak 700 VA',detail:'bivolt',category:'energia',price:49990,salesRank:12},
+  {id:'p13',ean:'7890000000013',name:'Switch PoE',detail:'8 portas',category:'rede',price:38990,salesRank:13},
+  {id:'p14',ean:'7890000000014',name:'Roteador dual band',detail:'AC1200',category:'rede',price:21990,salesRank:14},
+  {id:'p15',ean:'7890000000015',name:'Central de alarme',detail:'18 zonas',category:'alarme',price:45990,salesRank:15},
+  {id:'p16',ean:'7890000000016',name:'Sensor infravermelho',detail:'sem fio',category:'alarme',price:8990,salesRank:16},
+  {id:'p17',ean:'7890000000017',name:'Fechadura biométrica',detail:'sobrepor',category:'acesso',price:69990,salesRank:17},
+  {id:'p18',ean:'7890000000018',name:'Caixa de proteção',detail:'13 x 13 cm',category:'acessorios',price:1490,salesRank:18},
+  {id:'p19',ean:'7890000000019',name:'Instalação por câmera',detail:'mão de obra',category:'servicos',service:true,price:12000,salesRank:19},
+  {id:'p20',ean:'7890000000020',name:'Visita técnica',detail:'diagnóstico',category:'servicos',service:true,price:15000,salesRank:20},
+];
