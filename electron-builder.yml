@@ -17,12 +17,16 @@ files:
   - src/features/**
   - src/data/**
   - src/domain/**
+  - fiscal/prova.ts
   - package.json
   - '!**/*.test.ts'
 extraResources:
   - from: build-runtime
     to: runtime
     filter: [node.exe]
+  # Módulo de nota fiscal (ACBr, LGPL), compilado por .github/workflows/fiscal.yml. Sem a pasta, o instalador sai sem ele.
+  - from: build-fiscal
+    to: fiscal
   - from: electron
     to: .
     filter: [licenca.jwk.json]

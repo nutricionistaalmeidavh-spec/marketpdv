@@ -1,0 +1,73 @@
+name: Módulo de nota fiscal
+# Compila o ACBr das fontes abertas e prova no Windows. Só recompila quando algo em fiscal/ muda.
+on:
+  workflow_call:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths: ['fiscal/**', 'server/modules/fiscal/**', '.github/workflows/fiscal.yml']
+permissions:
+  contents: read
+jobs:
+  fontes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - id: pronto
+        uses: actions/cache/restore@v4
+        with:
+          path: build-fiscal
+          key: fiscal-win-${{ hashFiles('fiscal/fontes.sh', 'fiscal/compilar.ps1', 'fiscal/ponte.lpr', 'fiscal/LICENCAS.txt') }}
+          lookup-only: true
+          enableCrossOsArchive: true
+      - if: steps.pronto.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq subversion
+          fiscal/fontes.sh "$RUNNER_TEMP/acbr"
+          tar czf acbr.tgz -C "$RUNNER_TEMP" acbr
+      - if: steps.pronto.outputs.cache-hit != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: acbr-fontes
+          path: acbr.tgz
+          retention-days: 1
+          compression-level: 0
+  windows:
+    needs: fontes
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - id: pronto
+        uses: actions/cache@v4
+        with:
+          path: build-fiscal
+          key: fiscal-win-${{ hashFiles('fiscal/fontes.sh', 'fiscal/compilar.ps1', 'fiscal/ponte.lpr', 'fiscal/LICENCAS.txt') }}
+          enableCrossOsArchive: true
+      - if: steps.pronto.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: acbr-fontes
+      - name: Compilar
+        if: steps.pronto.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          choco install lazarus -y --no-progress
+          tar xzf acbr.tgz -C C:\
+          ./fiscal/compilar.ps1 -Fontes C:\acbr
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Provar no Windows, sem internet
+        shell: pwsh
+        run: |
+          $env:MARKETPDV_FISCAL = (Resolve-Path build-fiscal).Path
+          node --disable-warning=ExperimentalWarning fiscal/prova.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MarketPDV-fiscal-x64
+          path: build-fiscal/
+          if-no-files-found: error

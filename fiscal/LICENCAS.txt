@@ -1,0 +1,10 @@
+Módulo de nota fiscal do MarketPDV
+
+ACBrNFe64.dll e ACBrNFSe64.dll: Projeto ACBr, licença LGPL 2.1.
+  Fontes: https://svn.code.sf.net/p/acbr/code/trunk2, revisão no arquivo revisao.txt, sem alterações.
+  Texto da licença: http://www.opensource.org/licenses/lgpl-license.php
+  As bibliotecas são carregadas em separado e podem ser trocadas por outra compilação compatível.
+  Para recompilar: fiscal/fontes.sh e fiscal/compilar.ps1 no repositório do MarketPDV.
+FortesReport CE: https://github.com/fortesinformatica/fortesreport-ce, commit 888e387faca5a691b246a6b493776b8435be59f3.
+PowerPDF: https://github.com/drungrin/PowerPDF, commit 213b144a123811e96dd8baebb592d9e72be958ca.
+libxml2, libxslt, libexslt e libiconv: distribuídas junto das fontes do ACBr.
