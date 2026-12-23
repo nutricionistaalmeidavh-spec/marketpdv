@@ -9,6 +9,8 @@ import { localDate } from '../shared/rules.ts';
 import { validateContract, type Contract, type FieldInfo } from './ordens.ts';
 import { dateBR, StepModal } from './partes.tsx';
 
+/** Primeiro mês que ainda dá para cobrar: se o vencimento já passou, é o mês que vem. */
+const firstDue = (day: number) => { const d = new Date(); if (d.getDate() > day) d.setMonth(d.getMonth() + 1, 1); return localDate(d.getTime()).slice(0, 7); };
 const month = (m: string) => m.split('-').reverse().join('/');
 export function Contratos() {
   const [data, setData] = useState<{ contracts: Contract[]; field: FieldInfo } | null>(null), [error, setError] = useState(''), [edit, setEdit] = useState<Contract | 'novo' | null>(null), [ending, setEnding] = useState<Contract | null>(null), cmd = useCommand();
@@ -29,14 +31,15 @@ export function Contratos() {
 }
 function Editar({ old, field, cmd, onBack, onSaved }: { old: Contract | null; field: FieldInfo; cmd: ReturnType<typeof useCommand>; onBack: () => void; onSaved: () => void }) {
   const [id] = useState(() => old?.id ?? newCommandId()), today = localDate(Date.now());
-  const [f, setF] = useState({ customer: old?.customer ?? '', phone: old?.phone ?? '', address: old?.address ?? '', description: old?.description ?? '', technician: old?.technician ?? '', fieldType: old?.fieldType ?? '', amount: old ? formatBRL(old.amount) : '', dueDay: String(old?.dueDay ?? 10), visitMonths: String(old?.visitMonths ?? 0), nextVisit: old?.nextVisit ?? '', firstMonth: old?.nextCharge ?? today.slice(0, 7) });
+  const [f, setF] = useState({ customer: old?.customer ?? '', phone: old?.phone ?? '', address: old?.address ?? '', description: old?.description ?? '', technician: old?.technician ?? '', fieldType: old?.fieldType ?? '', amount: old ? formatBRL(old.amount) : '', dueDay: String(old?.dueDay ?? 10), visitMonths: String(old?.visitMonths ?? 0), nextVisit: old?.nextVisit ?? '', firstMonth: old?.nextCharge ?? '' });
   const field_ = (k: keyof typeof f) => ({ value: f[k], onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value }) });
-  const submit = () => { try { const c = validateContract({ ...f, id, amount: parseBRL(f.amount) ?? -1, dueDay: Number(f.dueDay), visitMonths: Number(f.visitMonths) }); void cmd.run('contract.save', { ...c }).then((r) => r && onSaved()); } catch (e) { cmd.setError((e as Error).message); } };
+  const firstMonth = f.firstMonth || firstDue(Number(f.dueDay));
+  const submit = () => { try { const c = validateContract({ ...f, id, firstMonth, amount: parseBRL(f.amount) ?? -1, dueDay: Number(f.dueDay), visitMonths: Number(f.visitMonths) }); void cmd.run('contract.save', { ...c }).then((r) => r && onSaved()); } catch (e) { cmd.setError((e as Error).message); } };
   return <StepModal title={old ? `Editar contrato ${old.number}` : 'Novo contrato'} orders={cmd} onBack={onBack} action="Salvar contrato" onSubmit={submit}>
     <label>Cliente<input data-autofocus maxLength={120} {...field_('customer')} /></label><label>Telefone<input inputMode="tel" maxLength={30} {...field_('phone')} /></label>
     <label className="wide">Endereço da visita<input maxLength={200} {...field_('address')} /></label><label className="wide">O que o contrato cobre<textarea rows={2} maxLength={1000} {...field_('description')} /></label>
     <label>Valor por mês<input inputMode="decimal" placeholder="R$ 0,00" {...field_('amount')} /></label><label>Dia do vencimento<input type="number" min={1} max={28} {...field_('dueDay')} /></label>
-    {!old && <label>Primeiro mês cobrado<input type="month" {...field_('firstMonth')} /></label>}
+    {!old && <label>Primeiro mês cobrado<input type="month" min={today.slice(0, 7)} {...field_('firstMonth')} value={firstMonth} /></label>}
     <label>Visitas<select {...field_('visitMonths')}><option value="0">Sem visita marcada</option>{[1, 2, 3, 4, 6, 12].map((n) => <option key={n} value={n}>{n === 1 ? 'Todo mês' : `A cada ${n} meses`}</option>)}</select></label>
     {f.visitMonths !== '0' && <><label>{old ? 'Próxima visita' : 'Primeira visita'}<input type="date" min={today} {...field_('nextVisit')} /></label><label>Técnico<input list="ct-tecnicos" maxLength={80} {...field_('technician')} /><datalist id="ct-tecnicos">{field.technicians.map((t) => <option key={t} value={t} />)}</datalist></label>
       {field.types.length > 0 && <label>Tipo no celular do técnico<select {...field_('fieldType')}><option value="">Padrão</option>{field.types.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select></label>}</>}

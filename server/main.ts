@@ -10,6 +10,7 @@ import { lanConfig } from './modules/rede/lan-config.ts';
 import { runContracts } from './modules/servicos/contratos.ts';
 import { emitChange } from './modules/rede/events.ts';
 import { createBridge } from './modules/nuvem/ponte.ts';
+import { startFiscal } from './modules/fiscal/runtime.ts';
 import { getLicense } from './modules/licenca/instancia.ts';
 
 const dataDir = resolve(process.env.MARKETPDV_DATA || 'data');
@@ -23,8 +24,10 @@ const db = openDb(dbPath, { beforeMigrate: backupBeforeMigrate(backupDirOf(dataD
 // MARKETPDV_STATIC (app instalado): também serve a tela de dist/.
 let currentDb = db;
 let printing=false;
+// Nota fiscal: sem o módulo instalado, a fila fica vazia e nada muda.
+const fiscal = startFiscal(() => currentDb);
 let lanServer: ReturnType<typeof createLanServer> | null = null;
-const server = createLocalServer({ db, dbPath, dataDir, staticDir: process.env.MARKETPDV_STATIC || undefined, onDbReplaced: (d) => (currentDb = d),canRestore:()=>!printing&&!lanServer });
+const server = createLocalServer({ db, dbPath, dataDir, staticDir: process.env.MARKETPDV_STATIC || undefined, onDbReplaced: (d) => (currentDb = d),canRestore:()=>!printing&&!lanServer&&!fiscal.busy() });
 const port = await listen(server, Number(process.env.MARKETPDV_PORT || 4317));
 console.log(`MarketPDV servidor local em http://127.0.0.1:${port} (dados: ${dataDir})`);
 
@@ -44,6 +47,7 @@ const bridge = createBridge({ db: () => currentDb });
 const contracts=()=>{try{if(currentDb.isOpen){const r=transaction(currentDb,()=>runContracts(currentDb,Date.now()));if(r.charges||r.visits)emitChange('financeiro','vendas');}}catch(e){console.error('Contratos:',(e as Error).message);}};
 contracts();const contractTimer=setInterval(contracts,3600_000);
 let stopping=false;
-const stop = () => {if(stopping)return;stopping=true;clearInterval(printerTimer);clearInterval(contractTimer);bridge.stop();lanServer?.close();server.close(()=>{const until=Date.now()+5000;const drain=()=>{if(printing&&Date.now()<until){setTimeout(drain,50);return;}if(currentDb.isOpen)currentDb.close();process.exit(0);};drain();});};
+
+const stop = () => {if(stopping)return;stopping=true;clearInterval(printerTimer);clearInterval(contractTimer);bridge.stop();fiscal.stop();lanServer?.close();server.close(()=>{const until=Date.now()+5000;const drain=()=>{if((printing||fiscal.busy())&&Date.now()<until){setTimeout(drain,50);return;}if(currentDb.isOpen)currentDb.close();process.exit(0);};drain();});};
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

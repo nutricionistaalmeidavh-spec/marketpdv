@@ -15,6 +15,7 @@ import { allocateCents } from '../../src/features/shared/rules.ts';
 import { lancarComissaoVenda,estornarComissao,listSellers } from './diferenciais.ts';
 import { billableOrder, billOrder, reopenOrderOfSale, reservedBySku, shelfQty } from '../modules/servicos/repo.ts';
 import { storeProfile } from './servicos.ts';
+import { liveNotes } from '../modules/fiscal/repo.ts';
 import { getLicense } from '../modules/licenca/instancia.ts';
 
 /** Formas aceitas (P1: crédito, débito e fiado). A coluna é TEXT: novas formas não pedem migration. */
@@ -188,6 +189,7 @@ registerCommand({
     const sale = db.prepare('SELECT number,total,change FROM sales WHERE id = ?').get(d.saleId) as { number: number; total:number;change:number } | undefined;
     check(sale, 'Venda não encontrada');
     check(!db.prepare('SELECT 1 FROM sale_cancellations WHERE sale_id = ?').get(d.saleId), 'Venda já cancelada');
+    check(!liveNotes(db,d.saleId).length,'Esta venda tem nota fiscal. Cancele a nota antes de cancelar a venda');
     check(!db.prepare('SELECT 1 FROM sale_returns WHERE sale_id=?').get(d.saleId),'Venda com devolução parcial: devolva apenas os itens restantes');
     const payments=db.prepare('SELECT method,amount FROM sale_payments WHERE sale_id=? ORDER BY line').all(d.saleId) as {method:string;amount:number}[];
     check(d.externalConfirmed||payments.every(p=>['dinheiro','fiado','adiantamento'].includes(p.method)),'Confirme o estorno externo no banco ou terminal');
