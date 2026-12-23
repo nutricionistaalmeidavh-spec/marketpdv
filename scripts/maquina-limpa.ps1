@@ -2,6 +2,14 @@
 # Instala do zero e usa só o que veio no instalador.
 $ErrorActionPreference = 'Stop'
 foreach ($c in 'node', 'npm', 'git') { if (Get-Command $c -ErrorAction SilentlyContinue) { throw "Esta máquina não está limpa: tem $c" } }
+# Fontes que todo Windows 10 e 11 já traz e a edição mínima de servidor não. O PDF da NF-e precisa delas.
+Add-Type -Namespace Loja -Name Gdi -MemberDefinition '[DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern int AddFontResourceW(string f);'
+$names = @{ arial = 'Arial'; arialbd = 'Arial Bold'; ariali = 'Arial Italic'; arialbi = 'Arial Bold Italic'; times = 'Times New Roman'; timesbd = 'Times New Roman Bold'; timesi = 'Times New Roman Italic'; timesbi = 'Times New Roman Bold Italic'; cour = 'Courier New'; courbd = 'Courier New Bold' }
+foreach ($f in Get-ChildItem C:\fontes\*.ttf) {
+  Copy-Item $f.FullName C:\Windows\Fonts -Force
+  New-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts' -Name "$($names[$f.BaseName]) (TrueType)" -Value $f.Name -Force | Out-Null
+  [Loja.Gdi]::AddFontResourceW("C:\Windows\Fonts\$($f.Name)") | Out-Null
+}
 $setup = (Get-ChildItem C:\instalador\MarketPDV-Setup-*.exe | Select-Object -First 1).FullName
 $root = 'C:\Loja\MarketPDV'
 $p = Start-Process -FilePath $setup -ArgumentList "/S /D=$root" -PassThru -Wait

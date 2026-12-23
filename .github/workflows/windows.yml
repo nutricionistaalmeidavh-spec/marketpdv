@@ -13,7 +13,7 @@ jobs:
   windows:
     needs: fiscal
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -143,11 +143,6 @@ jobs:
           if ((Invoke-RestMethod http://127.0.0.1:4317/api/licenca).mode -ne 'avaliacao') { throw 'O sistema real abriu sem exigir licença' }
           Get-Process MarketPDV -ErrorAction SilentlyContinue | Stop-Process -Force
           'Os dois abriram juntos, em bancos separados.'
-      - name: Instalar em Windows limpo
-        shell: pwsh
-        run: |
-          docker run --rm -v "${PWD}\release:C:\instalador:ro" -v "${PWD}\scripts:C:\teste:ro" mcr.microsoft.com/windows/servercore:ltsc2025 powershell -NoProfile -ExecutionPolicy Bypass -File C:\teste\maquina-limpa.ps1
-          if ($LASTEXITCODE -ne 0) { throw 'Falhou na máquina limpa' }
       - uses: actions/upload-artifact@v4
         with:
           name: MarketPDV-windows-x64
@@ -155,9 +150,29 @@ jobs:
             release/MarketPDV-Setup-*.exe
             release/SHA256SUMS.txt
           if-no-files-found: error
+  # Windows sem Node, sem Visual C++ e sem nada da ArtiSys. O download da imagem demora: roda no PR e na release, não em cada merge.
+  limpo:
+    if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: MarketPDV-windows-x64
+          path: release
+      - name: Instalar em Windows limpo
+        shell: pwsh
+        run: |
+          # A edição mínima de servidor não traz as fontes que todo Windows 10 e 11 tem.
+          New-Item -ItemType Directory fontes | Out-Null
+          foreach ($f in 'arial','arialbd','ariali','arialbi','times','timesbd','timesi','timesbi','cour','courbd') { Copy-Item "C:\Windows\Fonts\$f.ttf" fontes }
+          docker run --rm -v "${PWD}\release:C:\instalador:ro" -v "${PWD}\scripts:C:\teste:ro" -v "${PWD}\fontes:C:\fontes:ro" mcr.microsoft.com/windows/servercore:ltsc2025 powershell -NoProfile -ExecutionPolicy Bypass -File C:\teste\maquina-limpa.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Falhou na máquina limpa' }
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: windows
+    needs: [windows, limpo]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
