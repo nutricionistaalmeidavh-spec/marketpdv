@@ -4,13 +4,13 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { executeCommand } from '../../server/commands.ts';
 import '../../server/commands/index.ts';
-import { bridgeStatus, cleanUrl, cloudLink, connect, createBridge, disconnect, push } from '../../server/modules/nuvem/ponte.ts';
+import { bridgeStatus, cleanUrl, cloudLink, connect, createBridge, disconnect, pull, push } from '../../server/modules/nuvem/ponte.ts';
 import { previousMonths } from '../../server/modules/nuvem/retrato.ts';
 import { cmd, freshDb, makeUser, openCash, PASS, startServer } from './helpers.ts';
 
 /** Faz o papel do app do dono. */
 async function nuvem() {
-  const copia = new Map<string, { versao: number; dados: any }>(), n = { envios: 0, modo: 200, perder: false, token: 'pdv_' + 'a'.repeat(64) };
+  const copia = new Map<string, { versao: number; dados: any }>(), n = { envios: 0, modo: 200, perder: false, token: 'pdv_' + 'a'.repeat(64), pedidos: [] as any[], respostas: [] as any[] };
   const s: Server = createServer((q, r) => {
     let t = ''; q.on('data', (d) => (t += d)); q.on('end', () => {
       const b = JSON.parse(t || '{}'), fim = (st: number, c: unknown) => r.writeHead(st, { 'content-type': 'application/json' }).end(JSON.stringify(c));
@@ -18,6 +18,7 @@ async function nuvem() {
       if (q.headers.authorization !== 'Bearer ' + n.token) return fim(401, { erro: 'x' });
       if (n.modo !== 200) return fim(n.modo, {});
       if (q.url === '/api/pdv/enviar') { n.envios++; for (const i of b.itens) if (i.versao > (copia.get(i.chave)?.versao ?? 0)) copia.set(i.chave, i); if (n.perder) { n.perder = false; return q.socket.destroy(); } }
+      if (q.url === '/api/pdv/pedidos') { n.respostas.push(...b.respostas); const feitos = new Set(b.respostas.map((x: any) => x.id)); n.pedidos = n.pedidos.filter((p) => !feitos.has(p.id)); if (n.perder && b.respostas.length) { n.perder = false; return q.socket.destroy(); } return fim(200, { pedidos: n.pedidos }); }
       fim(200, { ok: true });
     });
   });
@@ -81,6 +82,31 @@ test('a fila espera entre tentativas e para quando a chave é recusada', async (
     assert.match(bridgeStatus(db).error, /não reconhece mais/);
     await disconnect(db); assert.equal(bridgeStatus(db).linked, false);
   } finally { b.stop(); await c.fechar(); }
+});
+
+test('dono agenda pelo celular: a loja confere, aplica uma vez e responde', async () => {
+  const c = await nuvem(), { db, run } = loja(), amanha = Date.now() + 86_400_000, H = 3600_000;
+  const pedir = (id: string, novo: object, antes: object, x = {}) => c.n.pedidos.push({ id, tipo: 'os.agendar', quem: 'Marina', dados: { os: 'os1', numero: 1, novo, antes, ...x } });
+  const os = (extra = {}) => run('order.save', { id: 'os1', kind: 'campo', customer: 'Ana', description: 'x', items: [{ productId: 'cam', qty: 1000 }], ...extra }), vazio = { tecnico: '', quando: null };
+  const agora = () => { const o = db.prepare('SELECT technician t, scheduled_at q FROM service_orders').get()!; return [o.t, o.q]; }, resposta = (id: string) => c.n.respostas.filter((r) => r.id === id).at(-1);
+  try {
+    await connect(db, { url: c.url, code: 'ABCD-EFGH', store: 'Loja' }); os();
+    pedir('p1', { tecnico: 'Rafael', quando: amanha }, vazio); pedir('p2', { tecnico: 'Diego', quando: amanha + H }, vazio);
+    assert.equal(await pull(db), 2);
+    assert.deepEqual(agora(), ['Rafael', amanha], 'vale a primeira que chegou');
+    assert.equal(resposta('p1').aceito, true); assert.equal(resposta('p2').aceito, false); assert.match(resposta('p2').texto, /já tinha sido mudada: Rafael/);
+    assert.equal(db.prepare("SELECT user_name u FROM audit_log WHERE action='order.schedule'").get()!.u, 'App do dono: Marina');
+    // A loja mudou depois; a confirmação antiga se perdeu e o pedido volta: não pode desfazer a mudança da loja.
+    pedir('p3', { tecnico: 'Bia', quando: amanha }, { tecnico: 'Rafael', quando: amanha }); c.n.perder = true; await assert.rejects(pull(db));
+    os({ technician: 'Diego', scheduledAt: amanha }); pedir('p3', { tecnico: 'Bia', quando: amanha }, { tecnico: 'Rafael', quando: amanha }); await pull(db);
+    assert.deepEqual(agora(), ['Diego', amanha]); assert.equal(resposta('p3').aceito, true);
+    const visto = { tecnico: 'Diego', quando: amanha };
+    pedir('p4', { tecnico: 'Diego', quando: Date.now() - H }, visto); pedir('p5', visto, visto, { os: 'nada' }); c.n.pedidos.push({ id: 'p6', tipo: 'produto.preco', quem: 'x', dados: {} }); c.n.pedidos.push({ id: 'p7', tipo: 'os.agendar', quem: 'x', dados: { os: 'os1', novo: { tecnico: 1 } } });
+    await pull(db);
+    assert.match(resposta('p4').texto, /já tinha passado/); assert.match(resposta('p5').texto, /não existe/); assert.match(resposta('p6').texto, /atualizado/); assert.equal(resposta('p7').aceito, false);
+    run('order.cancel', { id: 'os1', reason: 'desistiu' }); pedir('p8', vazio, visto); await pull(db); assert.match(resposta('p8').texto, /encerrada/);
+    assert.deepEqual(agora(), ['Diego', amanha]);
+  } finally { await c.fechar(); }
 });
 
 test('só o administrador liga, e a chave não volta para a tela', async () => {

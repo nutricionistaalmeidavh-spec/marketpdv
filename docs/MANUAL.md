@@ -28,7 +28,7 @@
 - Aumentou o valor: o sistema pede nova autorização. OS cancelada com peça na rua aparece em **Devoluções**.
 - O balcão só vende peça reservada com liberação de quem cuida do estoque.
 - Cancelar a venda de uma OS reabre a cobrança. As peças continuam com o cliente até você receber de volta.
-- **Celular do dono:** em Gestão > Configurações > App do dono, informe o endereço e o código gerados no app. A venda aparece no celular em até 1 minuto. Sem internet, a loja continua e o envio segue depois.
+- **Celular do dono:** em Gestão > Configurações > App do dono, informe o endereço e o código gerados no app. A venda aparece no celular em até 1 minuto. Sem internet, a loja continua e o envio segue depois. O dono também pode agendar uma OS pelo celular: a mudança entra em até 1 minuto e fica na auditoria como **App do dono**. Se a loja já tiver mudado a mesma OS, vale o que está na loja e o dono é avisado.
 
 ## Gestão
 - Produtos: CSV, EAN, categorias, variantes como produtos filhos, preço e custo; impressão de etiquetas.

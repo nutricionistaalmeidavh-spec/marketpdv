@@ -138,6 +138,7 @@ As quatro frentes (P0, P1, P2, P3+P4) foram feitas em paralelo e mescladas na ma
 | [x] | Reserva ao autorizar e baixa na retirada; entrega parcial, sobra, devolução e cancelamento |
 | [x] | Aba do estoquista sem preços, com leitor de código; cadastro de pessoas com acesso por função |
 | [x] | App do dono: ligação por código, fila que segue sem internet, vendas, caixa, contas, resultado e estoque |
+| [x] | Pedidos do dono: a loja busca, confere, aplica uma vez e responde. Primeiro uso: agendar OS |
 | [H] | Conferir a separação em celular e leitor reais, pela rede da loja |
 | [ ] | Receber do ArtiSys Campo as OS concluídas. Falta no Campo: peças e valores na OS e uma chave de acesso para o PDV |
 | [ ] | Número de série e garantia por item |

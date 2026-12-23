@@ -38,7 +38,7 @@ function accounts(all: ReturnType<typeof loadFinanceAccounts>, today: string) {
 }
 function orders(db: Db) {
   const open = listOrders(db).filter((o) => o.status !== 'faturada' && o.status !== 'cancelada'), charge = open.filter((o) => o.status === 'concluida');
-  return { abertas: open.length, cobrar: charge.length, valorCobrar: charge.reduce((n, o) => n + o.total - o.paid, 0), sinal: open.reduce((n, o) => n + o.paid, 0), lista: open.slice(0, 100).map((o) => ({ numero: o.number, cliente: short(o.customer), situacao: ORDER_LABEL[o.status], total: o.total, falta: o.total - o.paid })) };
+  return { abertas: open.length, cobrar: charge.length, valorCobrar: charge.reduce((n, o) => n + o.total - o.paid, 0), sinal: open.reduce((n, o) => n + o.paid, 0), lista: open.slice(0, 100).map((o) => ({ id: o.id, numero: o.number, cliente: short(o.customer), servico: short(o.description), situacao: ORDER_LABEL[o.status], tecnico: o.technician, quando: o.scheduledAt, agendavel: o.status !== 'concluida', total: o.total, falta: o.total - o.paid })) };
 }
 function stock(db: Db): Record<string, unknown> {
   const reserved = reservedBySku(db), qty = new Map((db.prepare('SELECT sku, SUM(qty) q FROM stock_balance GROUP BY sku').all() as Row[]).map((r) => [r.sku, r.q as number]));

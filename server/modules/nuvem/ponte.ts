@@ -5,6 +5,7 @@ import { getSetting, setSetting, transaction, type Db } from '../../db.ts';
 import { AppError, check } from '../../errors.ts';
 import { onChange } from '../rede/events.ts';
 import { snapshot } from './retrato.ts';
+import { applyRequest, markDelivered, pendingReplies, type Request } from './pedidos.ts';
 
 export interface Link { url: string; token: string; since: number; /** A nuvem recusou a chave: precisa ligar de novo. */ rejected?: boolean }
 const KEY = 'cloud.link', MIN = 60_000;
@@ -74,16 +75,42 @@ export async function push(db: Db, months: number, send: Send = fetch, now = Dat
   return changed.length;
 }
 
-/** Depois de uma mudança, envia em até 1 minuto; parado, a cada 5 minutos; sem internet, tenta de novo com intervalo maior. */
+/** Busca o que o dono pediu, aplica e responde. Devolve quantos pedidos novos foram tratados. */
+export async function pull(db: Db, send: Send = fetch, now = Date.now()): Promise<number> {
+  let total = 0;
+  for (let i = 0; i < 5; i++) {
+    const link = cloudLink(db);
+    if (!link || link.rejected) return total;
+    const replies = pendingReplies(db), r = await call(send, link.url + '/api/pdv/pedidos', { respostas: replies }, link.token);
+    if (!db.isOpen || cloudLink(db)?.token !== link.token) return total;
+    if (r.status === 401) { setSetting(db, KEY, { ...link, rejected: true }); return total; }
+    if (r.status !== 200 || !Array.isArray(r.body?.pedidos)) throw new AppError(502, 'O app do dono não respondeu como esperado');
+    if (replies.length) markDelivered(db, replies.map((x) => x.id), now);
+    const list = (r.body.pedidos as Request[]).filter((p) => typeof p?.id === 'string' && p.id.length <= 64);
+    if (!list.length) return total;
+    for (const p of list) applyRequest(db, p, now);
+    total += list.length;
+  }
+  return total;
+}
+
+/** Depois de uma mudança, envia em até 1 minuto; parado, a cada 5 minutos; sem internet, tenta de novo com intervalo maior. Pedidos do dono são buscados a cada 30 segundos. */
 export function createBridge(opts: { db: () => Db; send?: Send; now?: () => number; every?: number }) {
   const now = opts.now ?? Date.now;
-  let dirty = true, busy = false, last = 0, full = 0, fails = 0, token = '';
+  let dirty = true, busy = false, last = 0, asked = 0, full = 0, fails = 0, askFails = 0, token = '';
   const tick = async () => {
     const db = opts.db();
     if (busy || !db.isOpen) return;
     const link = cloudLink(db), t = now();
     if (!link || link.rejected) return;
-    if (link.token !== token) { token = link.token; last = 0; full = 0; fails = 0; dirty = true; }
+    if (link.token !== token) { token = link.token; last = 0; asked = 0; full = 0; fails = 0; askFails = 0; dirty = true; }
+    if (t - asked >= (askFails ? Math.min(10 * MIN, MIN * 2 ** (askFails - 1)) : 30_000)) {
+      busy = true; asked = t;
+      try { if (await pull(db, opts.send, t)) { dirty = true; last = 0; } askFails = 0; } // o dono vê o resultado sem esperar o próximo envio
+      catch (e) { askFails++; status = { ...status, error: (e as Error).message }; }
+      busy = false;
+      if (cloudLink(db)?.rejected) return;
+    }
     const gap = fails ? Math.min(10 * MIN, MIN * 2 ** (fails - 1)) : dirty ? 40_000 : 5 * MIN;
     if (t - last < gap) return;
     busy = true; last = t;
@@ -95,6 +122,6 @@ export function createBridge(opts: { db: () => Db; send?: Send; now?: () => numb
   };
   const off = onChange(() => { dirty = true; }), timer = setInterval(() => void tick(), opts.every ?? 10_000);
   timer.unref();
-  wake = () => { last = 0; fails = 0; void tick(); };
+  wake = () => { last = 0; asked = 0; fails = 0; askFails = 0; void tick(); };
   return { tick, stop: () => { off(); clearInterval(timer); wake = () => {}; } };
 }
