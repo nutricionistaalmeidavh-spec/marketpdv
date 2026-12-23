@@ -32,6 +32,7 @@ const TABS = [
   { id: 'relatorios', label: 'Relatórios', icon: ChartNoAxesColumn },
   { id: 'licenca', label: 'Licença', icon: BadgeCheck },
   {id:'separacao',label:'Separação de peças',icon:ShoppingBasket},
+  {id:'contratos',label:'Contratos',icon:FileText},
   {id:'vendas',label:'Vendas / estorno',icon:FileText},
   {id:'produtos',label:'Produtos',icon:ShoppingBasket},
   {id:'estoque',label:'Estoque',icon:ShoppingBasket},
@@ -46,7 +47,7 @@ const TABS = [
   {id:'configuracoes',label:'Configurações',icon:LayoutDashboard},
   {id:'backups',label:'Backup e restauração',icon:FileText},
 ] as const;
-const permissions:Record<string,string>={separacao:'picking',usuarios:'users',painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',vendas:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings',backups:'backup'};
+const permissions:Record<string,string>={separacao:'picking',contratos:'finance',usuarios:'users',painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',vendas:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings',backups:'backup'};
 type Tab = (typeof TABS)[number]['id'];
 
 const USER = 'local';
@@ -188,7 +189,7 @@ export default function GestaoApp() {
       </header>
 
       <main className="g-main">
-        {online&&perms.size>1&&<nav className="op-nav" aria-label="Operação">{[['Operação',['separacao','vendas','produtos','estoque','clientes','compras','promocoes']],['Análise',['sugestao','comissoes','assistente']],['Administração',['usuarios','dispositivos','configuracoes','backups']]].map(([name,ids])=>{const tabs=TABS.slice(6).filter(t=>(ids as string[]).includes(t.id)&&perms.has(permissions[t.id])&&(t.id!=='separacao'||services));return tabs.length?<div className="op-nav-group" key={name as string}><span>{name}</span><div>{tabs.map(t=><button key={t.id} aria-current={tab===t.id?'page':undefined} className={tab===t.id?'btn active':'btn'} onClick={()=>go(t.id)}>{t.label}</button>)}</div></div>:null;})}</nav>}
+        {online&&perms.size>1&&<nav className="op-nav" aria-label="Operação">{[['Operação',['separacao','contratos','vendas','produtos','estoque','clientes','compras','promocoes']],['Análise',['sugestao','comissoes','assistente']],['Administração',['usuarios','dispositivos','configuracoes','backups']]].map(([name,ids])=>{const tabs=TABS.slice(6).filter(t=>(ids as string[]).includes(t.id)&&perms.has(permissions[t.id])&&(!['separacao','contratos'].includes(t.id)||services));return tabs.length?<div className="op-nav-group" key={name as string}><span>{name}</span><div>{tabs.map(t=><button key={t.id} aria-current={tab===t.id?'page':undefined} className={tab===t.id?'btn active':'btn'} onClick={()=>go(t.id)}>{t.label}</button>)}</div></div>:null;})}</nav>}
         <div className="g-head">
           <h1>{current.label}</h1>
           {showPeriod && allowed && (

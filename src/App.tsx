@@ -651,7 +651,7 @@ export default function App() {
       {modal === 'close-shift' && cash.info?.shift && (
         <CloseShiftDialog info={cash.info} onClose={() => setModal(null)} onClosed={() => { setModal(null); void cash.refresh(); }} />
       )}
-      {modal === 'orders' && <OrdersDialog orders={orders} storeName={store.name} catalog={PRODUCTS} byId={CATALOG_BY_ID} customers={customers} can={(p) => !session.online || !!session.user?.effectivePermissions.includes(p)} onCharge={chargeOrder} onClose={() => setModal(null)} />}
+      {modal === 'orders' && <OrdersDialog orders={orders} storeName={store.name} catalog={PRODUCTS} byId={CATALOG_BY_ID} customers={customers} online={session.online} can={(p) => !session.online || !!session.user?.effectivePermissions.includes(p)} onCharge={chargeOrder} onClose={() => setModal(null)} />}
       {modal === 'cancel' && (
         <Modal
           title="Cancelar venda?"

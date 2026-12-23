@@ -35,7 +35,7 @@ function toOrders(db: Db, rows: Row[]): StoredOrder[] {
     moves: (moves.all(r.id) as Row[]).map((m) => ({ kind: m.kind, person: m.person, items: JSON.parse(m.items), userName: m.user_name, at: m.at })),
     fieldType: r.field_type, round: r.field_round, coverage: r.coverage, coverageRef: r.coverage_ref ? { id: r.coverage_ref, number: r.coverage_number ?? 0 } : null, completedAt: r.completed_at,
     field: fieldOf(field.get(r.id) as Row, r.field_round), receipts: (receipts.all(r.id) as Row[]).map((x) => ({ ...x, accepted: x.accepted === null ? null : x.accepted === 1 }) as ServiceOrder['receipts'][number]),
-    files: (files.all(r.id) as Row[]).map(({ file, ...x }) => ({ ...x, ready: file !== '' }) as ServiceOrder['files'][number]), serials: serials.all(r.id) as unknown as ServiceOrder['serials'], warranties: warranties.all(r.id) as unknown as ServiceOrder['warranties'],
+    files: (files.all(r.id) as Row[]).map(({ file, ...x }) => ({ ...x, ready: file !== '' }) as ServiceOrder['files'][number]), serials: (serials.all(r.id) as Row[]).map((x) => ({ sku: x.sku, serial: x.serial })), warranties: (warranties.all(r.id) as Row[]).map((x) => ({ sku: x.sku, until: x.until })),
     saleId: r.sale_id, saleNumber: r.sale_number, createdAt: r.created_at, updatedAt: r.updated_at,
   }));
 }

@@ -223,6 +223,6 @@ test('instalação existente continua como mercado até o administrador trocar',
     assert.equal((await c.post('/api/command', cmd('settings.set', { key: 'store.profile', value: 1 }))).status, 400);
     assert.equal((await c.post('/api/command', cmd('store.configure', { edition: 'servicos', name: 'Loja Teste' }))).status, 200);
     assert.deepEqual(storeProfile(s.db), { edition: 'servicos', name: 'Loja Teste' });
-    assert.deepEqual((await c.get('/api/orders')).body, { orders: [], rules: { payment: 'livre', percent: 50 } });
+    assert.deepEqual((await c.get('/api/orders')).body, { orders: [], rules: { payment: 'livre', percent: 50, street: false }, field: { linked: false, technicians: [], types: [] } });
   } finally { await s.close(); }
 });
