@@ -7,7 +7,7 @@ import { parseBRL } from '../../domain/money.ts';
 import { RuleError } from '../shared/rules.ts';
 import { validateProduct, type CatalogProduct } from './products.ts';
 
-export const CSV_COLUMNS = ['sku', 'codigo', 'eans', 'nome', 'detalhe', 'categoria', 'preco', 'custo', 'unidade', 'estoque_minimo', 'ativo'] as const;
+export const CSV_COLUMNS = ['sku', 'codigo', 'eans', 'nome', 'detalhe', 'categoria', 'preco', 'custo', 'unidade', 'estoque_minimo', 'ativo', 'servico', 'garantia_dias'] as const;
 
 /** Parser CSV com aspas (RFC 4180), separador detectado na primeira linha. */
 export function parseCsv(text: string): string[][] {
@@ -35,6 +35,7 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((r) => r.some((c) => c.trim()));
 }
 
+const NO = ['0', 'nao', 'não', 'n', 'false', 'inativo'];
 export interface ImportLine { line: number; product?: CatalogProduct; error?: string; action?: 'novo' | 'atualizar' }
 
 const qtyMilli = (s: string) => {
@@ -63,7 +64,8 @@ export function previewImport(text: string, catalog: readonly CatalogProduct[]):
       const min = col(r, 'estoque_minimo') ? qtyMilli(col(r, 'estoque_minimo')) : existing?.minStock ?? 0;
       if (Number.isNaN(min)) throw new RuleError('Estoque mínimo inválido');
       const unit = (col(r, 'unidade') || existing?.unit || 'un').toLowerCase();
-      const ativo = col(r, 'ativo').toLowerCase();
+      const ativo = col(r, 'ativo').toLowerCase(), servico = col(r, 'servico').toLowerCase(), garantia = col(r, 'garantia_dias');
+      if (garantia && !/^\d{1,4}$/.test(garantia)) throw new RuleError('Garantia inválida: informe os dias');
       const product = validateProduct(
         {
           id: col(r, 'sku') || existing?.id || `p-${code}`,
@@ -76,11 +78,11 @@ export function previewImport(text: string, catalog: readonly CatalogProduct[]):
           cost,
           unit: unit as CatalogProduct['unit'],
           minStock: min,
-          active: ativo ? !['0', 'nao', 'não', 'n', 'false', 'inativo'].includes(ativo) : existing?.active ?? true,
+          active: ativo ? !NO.includes(ativo) : existing?.active ?? true,
           parentId: existing?.parentId ?? null,
           tracksLots: existing?.tracksLots ?? false,
-          service: existing?.service ?? false,
-          warrantyDays: existing?.warrantyDays ?? 0,
+          service: servico ? !NO.includes(servico) : existing?.service ?? false,
+          warrantyDays: garantia ? Number(garantia) : existing?.warrantyDays ?? 0,
         },
         working,
       );
@@ -110,7 +112,7 @@ const money = (c: number) => (c / 100).toFixed(2).replace('.', ',');
 export function exportCsv(catalog: readonly CatalogProduct[]): string {
   const lines = catalog.map((p) =>
     [p.id, p.code, p.eans.join('|'), p.name, p.detail, p.category, money(p.price), money(p.cost), p.unit,
-      String(p.minStock / 1000).replace('.', ','), p.active ? '1' : '0'].map(esc).join(';'),
+      String(p.minStock / 1000).replace('.', ','), p.active ? '1' : '0', p.service ? '1' : '0', String(p.warrantyDays ?? 0)].map(esc).join(';'),
   );
   return [CSV_COLUMNS.join(';'), ...lines].join('\r\n') + '\r\n';
 }

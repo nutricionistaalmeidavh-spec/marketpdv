@@ -13,7 +13,7 @@ import { formatBRL, parseBRL, type Cents } from './domain/money.ts';
 import {findByEan} from './domain/search.ts';
 import type { PaymentMethod, Sale, Product } from './domain/types.ts';
 import { Modal } from './components/Modal.tsx';
-import { useSession } from './auth/AuthGate.tsx';
+import { useSession, type Approval } from './auth/AuthGate.tsx';
 import {invalidateReads} from './api/read-cache.ts';
 import {connectRealtime,type Topic} from './features/rede/realtime-client.ts';
 import { api, ApiError, command, newCommandId,isLanCash,lanToken } from './api/client.ts';
@@ -29,6 +29,7 @@ import { METHOD_LABEL } from './features/cash/shift.ts';
 import { CashMoveDialog, CloseShiftDialog, OpenShiftDialog, useShift } from './features/cash/CashDialogs.tsx';
 
 import { useStore } from './features/edicao/useStore.ts';
+import { useLicenca } from './features/gestao/useLicenca.ts';
 import { EDITIONS, type StoreProfile } from './features/edicao/edicao.ts';
 import { OrdersDialog } from './features/servicos/OrdersDialog.tsx';
 import { useOrders } from './features/servicos/useOrders.ts';
@@ -108,6 +109,7 @@ export default function App() {
   const store = useStore(session.online);
   const servicesOn = EDITIONS[store.edition].services;
   const orders = useOrders(session.online, servicesOn, DEMO_CATALOG);
+  const license = useLicenca(session.online);
   const OPERATOR = session.user?.name ?? OPERATOR_LOCAL;
   const storageKey = STORAGE_KEY + ':' + (session.user?.id ?? 'demo');
   const [state, setState] = useState<Persisted>(()=>loadState(storageKey));
@@ -292,6 +294,7 @@ export default function App() {
 
   function openPayment(m?: PaymentMethod) {
     if(recovering){setToast('Confira a venda anterior antes de cobrar');return;}
+    if (license.blocked) { setToast(license.text); return; }
     if (!ready) {setToast('Aguarde a conexão com o catálogo real');return;}
     if (sale.lines.some(l=>!CATALOG_BY_ID.has(l.productId))) {setToast('Há produtos indisponíveis no carrinho; suspenda ou cancele e refaça a venda.');return;}
     if (m) setMethod(m);
@@ -338,8 +341,8 @@ export default function App() {
     if (suspended.some((s) => s.order?.id === o.id)) { setToast(`A OS ${o.number} já está em uma venda suspensa`); return; }
     if (o.items.some((i) => !CATALOG_BY_ID.has(i.productId))) { setToast('A OS tem item inativo; edite a ordem antes de cobrar'); return; }
     setHistory([]);
-    updateSale((s) => ({ ...s, customer: o.customer, lines: o.items.map((i) => ({ productId: i.productId, qty: i.qty / 1000 })), discount: NO_DISCOUNT, order: { id: o.id, number: o.number, technician: o.technician, prices: Object.fromEntries(o.items.map((i) => [i.productId, i.price])), paid: o.paid } }));
-    resetDiscountInputs();
+    updateSale((s) => ({ ...s, customer: o.customer, lines: o.items.map((i) => ({ productId: i.productId, qty: i.qty / 1000 })), discount: o.discount ? { kind: 'value', cents: o.discount } : NO_DISCOUNT, order: { id: o.id, number: o.number, technician: o.technician, prices: Object.fromEntries(o.items.map((i) => [i.productId, i.price])), paid: o.paid } }));
+    setDiscountMode('value'); setDiscountText(formatBRL(o.discount));
     setModal(null);
     setToast(`OS ${o.number} no caixa`);
   }
@@ -353,7 +356,7 @@ export default function App() {
   }
 
   /** Grava a venda no servidor local (quando há sessão). Devolve o número oficial ou null se falhou. */
-  async function recordSale(pay: CheckoutResult, approval?: { username: string; password: string }): Promise<number | null> {
+  async function recordSale(pay: CheckoutResult, approval?: Approval): Promise<number | null> {
     const pendingKey=storageKey+':pending';
     if (saleCommandId.current?.number !== sale.number) {
       try{const old=JSON.parse(localStorage.getItem(pendingKey)??'null');if(old?.number===sale.number&&typeof old.id==='string')saleCommandId.current=old;}catch{}
@@ -364,10 +367,7 @@ export default function App() {
       const p = CATALOG_BY_ID.get(l.productId);
       return p ? [{ productId: p.id, ean: p.ean || null, name: `${p.name} ${p.detail}`.trim(), unitPrice: p.price, qty: Math.round(l.qty * 1000) }] : [];
     });
-    try {
-      const r = await command<{ id: string; number: number }>(
-        'sale.finalize',
-        {
+    const payload = {
           customer: sale.customer,
           items,
           discount: totals.discount,
@@ -375,15 +375,14 @@ export default function App() {
           payments: pay.payments.map((p) => ({ method: p.method, amount: p.method === 'dinheiro' ? pay.cashReceived : p.base })).concat(deposit ? [{ method: 'adiantamento' as never, amount: deposit }] : []),
           ...(sale.order ? { orderId: sale.order.id } : {}),
           fiado: pay.fiado?{...pay.fiado,customerId:realCustomers.find(c=>c.name===pay.fiado?.customerId)?.id??pay.fiado.customerId}:null,
-          ...(approval ? { approval } : {}),
-        },
-        saleCommandId.current.id,
-      );
+    };
+    try {
+      const r = await command<{ id: string; number: number }>('sale.finalize', { ...payload, ...(approval ? { approval } : {}) }, saleCommandId.current.id);
       soldId.current = r.id;
       return r.number;
     } catch (e) {
       if (e instanceof ApiError && e.needsApproval && !approval) {
-        const a = await session.requestApproval(e.message);
+        const a = await session.requestApproval(e.message, { action: 'sale.finalize', data: payload });
         if (a) {
           // A aprovação é excluída do hash do comando: mantém a mesma chave.
           return recordSale(pay, a);
@@ -471,6 +470,7 @@ export default function App() {
     <div className="app">
       {pendingReview&&!recovering&&<div className="pending-review" role="status">Pagamento pendente: confira antes de cobrar novamente. <button className="btn" onClick={()=>void recoverPending()}>Conferir venda</button><button className="btn" onClick={()=>void discardPending()}>Descartar tentativa não paga</button></div>}
       {recovering&&<div role="alert" className="toast error">Conferindo venda pendente. <button className="btn" onClick={()=>void recoverPending()}>Tentar novamente</button></div>}
+      {license.text && <div className={'license-bar' + (license.blocked ? ' blocked' : '')} role="status">{license.text} <button className="btn" onClick={() => { location.hash = '#/gestao/licenca'; }}>Ver licença</button></div>}
       {/* ===== Barra superior ===== */}
       <header className="topbar">
         <div className="brand">
@@ -658,7 +658,7 @@ export default function App() {
       {modal === 'close-shift' && cash.info?.shift && (
         <CloseShiftDialog info={cash.info} onClose={() => setModal(null)} onClosed={() => { setModal(null); void cash.refresh(); }} />
       )}
-      {modal === 'orders' && <OrdersDialog orders={orders} storeName={store.name} catalog={PRODUCTS} byId={CATALOG_BY_ID} customers={customers} online={session.online} can={(p) => !session.online || !!session.user?.effectivePermissions.includes(p)} onCharge={chargeOrder} onClose={() => setModal(null)} />}
+      {modal === 'orders' && <OrdersDialog niche={store.niche} orders={orders} storeName={store.name} catalog={PRODUCTS} byId={CATALOG_BY_ID} customers={customers} online={session.online} can={(p) => !session.online || !!session.user?.effectivePermissions.includes(p)} onCharge={chargeOrder} onClose={() => setModal(null)} />}
       {modal === 'cancel' && (
         <Modal
           title="Cancelar venda?"

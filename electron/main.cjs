@@ -5,11 +5,14 @@
 const { app, BrowserWindow, dialog, ipcMain, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const {randomUUID}=require('node:crypto');
-const { existsSync } = require('node:fs');
+const { existsSync, rmSync } = require('node:fs');
 const path = require('node:path');
 const update = require('./update.cjs');
 
-const PORT = Number(process.env.MARKETPDV_PORT || 4317);
+// Demonstração (--demo): loja fictícia em pasta e porta próprias, ao lado do sistema real.
+const DEMO = process.argv.includes('--demo');
+if (DEMO) app.setPath('userData', path.join(app.getPath('appData'), 'MarketPDV Demonstracao'));
+const PORT = Number(process.env.MARKETPDV_PORT || (DEMO ? 4319 : 4317));
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const ROOT = path.join(__dirname, '..');
 const useServer = app.isPackaged || process.env.MARKETPDV_SERVER === '1';
@@ -27,6 +30,8 @@ function nodeRuntime() {
 
 async function startServer() {
   const dataDir = path.join(app.getPath('userData'), 'dados');
+  // Cada abertura começa do zero: não serve para trabalhar, só para mostrar.
+  if (DEMO) rmSync(dataDir, { recursive: true, force: true });
   const instance=randomUUID();
   const env = {
     ...process.env,
@@ -37,7 +42,8 @@ async function startServer() {
   };
   // A distribuição comercial exige licença; a chave pública vai em resources/licenca.jwk.json.
   const keyFile = path.join(process.resourcesPath || '', 'licenca.jwk.json');
-  if (app.isPackaged) {
+  if (DEMO) env.MARKETPDV_DEMO = '1';
+  else if (app.isPackaged) {
     if (!existsSync(keyFile)) throw Error('Chave de licença ausente. Reinstale o MarketPDV preservando os dados.');
     env.MARKETPDV_LICENSE = 'required';
     env.MARKETPDV_TRIAL_DAYS = '15';
@@ -78,7 +84,7 @@ function createWindow() {
     minHeight: 640,
     frame: false,
     backgroundColor: '#f3f5f8',
-    title: 'MarketPDV',
+    title: DEMO ? 'MarketPDV Demonstração' : 'MarketPDV',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -110,7 +116,7 @@ function createWindow() {
 
 /** Aviso de atualização: nunca instala sem o usuário autorizar; falha de rede é silenciosa. */
 async function checkForUpdate(win) {
-  if (!app.isPackaged) return;
+  if (!app.isPackaged || DEMO) return;
   try {
     const release = await update.latestRelease();
     if (!release || !update.isNewer(release.tag_name || '', app.getVersion())) return;

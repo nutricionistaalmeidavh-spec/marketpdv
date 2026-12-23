@@ -4,13 +4,15 @@ import type { Db } from '../../db.ts';
 import { loadCatalog, readShiftSummary } from '../p1/repo.ts';
 import { loadFinanceAccounts } from '../financeiro/repo.ts';
 import { loadSales } from '../relatorios/vendas.ts';
-import { fieldOn, fieldOutbox } from '../servicos/campo.ts';
-import { listOrders, reservedBySku } from '../servicos/repo.ts';
+import { approvalsOn, fieldOn, fieldOutbox } from '../servicos/campo.ts';
+import { listOrders, orderRules, reservedBySku } from '../servicos/repo.ts';
+import { coveredCosts, orderProfit } from '../servicos/lucro.ts';
+import { pendingApprovals } from '../../approvals.ts';
 import { balanceOf } from '../../../src/features/financeiro/contas.ts';
 import { buildDre } from '../../../src/features/financeiro/dre.ts';
 import { salesReport } from '../../../src/features/relatorios/analise.ts';
 import { localDate } from '../../../src/features/shared/rules.ts';
-import { ORDER_LABEL } from '../../../src/features/servicos/ordens.ts';
+import { lineValue, ORDER_LABEL, requiredToAuthorize, type ServiceOrder } from '../../../src/features/servicos/ordens.ts';
 
 const DAY = 86_400_000, PAGE = 300;
 type Row = Record<string, any>;
@@ -37,9 +39,18 @@ function accounts(all: ReturnType<typeof loadFinanceAccounts>, today: string) {
   };
   return { pagar: side('pagar'), receber: side('receber') };
 }
-function orders(db: Db) {
+/** Orçamento aberto para o dono decidir: itens, desconto e o lucro que fica. */
+function quote(db: Db, o: ServiceOrder) {
+  const names = new Map(loadCatalog(db, o.items.map((i) => i.productId)).map((p) => [p.id, p])), p = orderProfit(db, o);
+  return {
+    itens: o.items.slice(0, 40).map((i) => ({ nome: short([names.get(i.productId)?.name, names.get(i.productId)?.detail].filter(Boolean).join(' ')), qtd: i.qty, valor: lineValue(i.price, i.qty) })),
+    desconto: o.discount, lucro: p.profit, semCusto: p.missingCost, falta: Math.max(0, requiredToAuthorize(orderRules(db), o.total) - o.paid),
+  };
+}
+const approvals = (db: Db, now: number) => ({ itens: pendingApprovals(db, now).map((a) => ({ id: a.id, quem: short(a.userName), motivo: short(a.reason, 300), dados: a.detail.slice(0, 8).map(([nome, valor]) => ({ nome: short(nome, 40), valor: short(valor, 300) })), em: a.createdAt, vence: a.expiresAt })) });
+function orders(db: Db, quotes: boolean) {
   const open = listOrders(db).filter((o) => o.status !== 'faturada' && o.status !== 'cancelada'), charge = open.filter((o) => o.status === 'concluida');
-  return { abertas: open.length, cobrar: charge.length, valorCobrar: charge.reduce((n, o) => n + o.total - o.paid, 0), sinal: open.reduce((n, o) => n + o.paid, 0), lista: open.slice(0, 100).map((o) => ({ id: o.id, numero: o.number, cliente: short(o.customer), servico: short(o.description), situacao: ORDER_LABEL[o.status], tecnico: o.technician, quando: o.scheduledAt, agendavel: o.status !== 'concluida', total: o.total, falta: o.total - o.paid })) };
+  return { abertas: open.length, cobrar: charge.length, valorCobrar: charge.reduce((n, o) => n + o.total - o.paid, 0), sinal: open.reduce((n, o) => n + o.paid, 0), lista: open.slice(0, 100).map((o) => ({ id: o.id, numero: o.number, cliente: short(o.customer), servico: short(o.description), situacao: ORDER_LABEL[o.status], tecnico: o.technician, quando: o.scheduledAt, agendavel: o.status !== 'concluida', total: o.total, falta: o.total - o.paid, ...(quotes && o.status === 'orcamento' && o.items.length ? { orcamento: quote(db, o) } : {}) })) };
 }
 function stock(db: Db): Record<string, unknown> {
   const reserved = reservedBySku(db), qty = new Map((db.prepare('SELECT sku, SUM(qty) q FROM stock_balance GROUP BY sku').all() as Row[]).map((r) => [r.sku, r.q as number]));
@@ -51,7 +62,7 @@ function stock(db: Db): Record<string, unknown> {
 }
 function month(db: Db, m: string, accountsAll: ReturnType<typeof loadFinanceAccounts>): Record<string, unknown> {
   const [y, n] = m.split('-').map(Number), last = new Date(Date.UTC(y, n, 0)).toISOString().slice(0, 10), period = { from: m + '-01', to: last };
-  const sales = loadSales(db, Date.parse(period.from) - DAY, Date.parse(last) + 2 * DAY), r = salesReport(sales, period), dre = buildDre({ sales, accounts: accountsAll, period });
+  const sales = loadSales(db, Date.parse(period.from) - DAY, Date.parse(last) + 2 * DAY), r = salesReport(sales, period), dre = buildDre({ sales, accounts: accountsAll, covered: coveredCosts(db, Date.parse(period.from) - DAY, Date.parse(last) + 2 * DAY), period });
   const out: Record<string, unknown> = {};
   out['vendas:' + m] = {
     total: r.revenue, custo: r.cost, semCusto: r.missingCost, quantidade: r.count,
@@ -65,7 +76,7 @@ function month(db: Db, m: string, accountsAll: ReturnType<typeof loadFinanceAcco
 
 /** `months`: quantos meses refazer. Entre um mês e outro devolve a vez, para não segurar o caixa. */
 export async function snapshot(db: Db, now: number, months: number): Promise<Record<string, unknown>> {
-  const today = localDate(now), all = loadFinanceAccounts(db), out: Record<string, unknown> = { caixa: cash(db), contas: accounts(all, today), os: orders(db), ...(fieldOn(db) ? { campo: fieldOutbox(db, now) } : {}), ...stock(db) };
+  const today = localDate(now), all = loadFinanceAccounts(db), out: Record<string, unknown> = { caixa: cash(db), contas: accounts(all, today), os: orders(db, approvalsOn(db)), ...(approvalsOn(db) ? { aprovacoes: approvals(db, now) } : {}), ...(fieldOn(db) ? { campo: fieldOutbox(db, now) } : {}), ...stock(db) };
   for (const m of previousMonths(monthOfDay(today), months)) { await new Promise((r) => setImmediate(r)); if (!db.isOpen) break; Object.assign(out, month(db, m, all)); }
   return out;
 }

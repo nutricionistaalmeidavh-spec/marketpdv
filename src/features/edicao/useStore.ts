@@ -6,7 +6,7 @@ const KEY = 'marketpdv:loja';
 const EVENT = 'marketpdv:loja';
 
 function initial(online: boolean): StoreProfile {
-  if (!online) return new URLSearchParams(location.search).get('edicao') === 'servicos' ? { edition: 'servicos', name: 'Loja Exemplo' } : DEFAULT_STORE;
+  if (!online) return new URLSearchParams(location.search).get('edicao') === 'servicos' ? { edition: 'servicos', name: 'Loja Exemplo', niche: 'cftv' } : DEFAULT_STORE;
   // Última edição conhecida, para a tela não abrir com uma cor e trocar em seguida.
   try { return { ...DEFAULT_STORE, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return DEFAULT_STORE; }
 }
@@ -19,7 +19,7 @@ export function useStore(online: boolean): StoreProfile {
     if (!online) return;
     const apply = (s: StoreProfile) => {
       localStorage.setItem(KEY, JSON.stringify(s));
-      setStore((old) => (old.edition === s.edition && old.name === s.name ? old : s));
+      setStore((old) => (old.edition === s.edition && old.name === s.name && old.niche === s.niche ? old : s));
     };
     const on = (e: Event) => apply((e as CustomEvent<StoreProfile>).detail);
     addEventListener(EVENT, on);

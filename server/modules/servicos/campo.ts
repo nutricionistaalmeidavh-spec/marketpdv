@@ -26,6 +26,8 @@ export function saveCloudInfo(db: Db, b: Row): boolean {
 }
 export const forgetCloudInfo = (db: Db) => { setSetting(db, KEY, NONE); db.exec('UPDATE service_order_field SET seq = 0'); };
 export const fieldOn = (db: Db) => !!getSetting(db, 'cloud.link', null) && cloudInfo(db).recursos.includes('campo');
+/** O app do dono já sabe responder a pedidos de aprovação. */
+export const approvalsOn = (db: Db) => !!getSetting(db, 'cloud.link', null) && cloudInfo(db).recursos.includes('aprovar');
 export function fieldInfo(db: Db): FieldInfo {
   const i = cloudInfo(db), linked = fieldOn(db);
   return { linked, technicians: linked ? i.tecnicos : [], types: linked ? i.tipos.map((t) => ({ key: t.chave, label: t.rotulo, minutes: t.minutos })) : [] };

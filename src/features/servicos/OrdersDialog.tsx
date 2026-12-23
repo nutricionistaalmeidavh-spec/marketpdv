@@ -6,7 +6,9 @@ import { newCommandId } from '../../api/client.ts';
 import { formatBRL, parseBRL } from '../../domain/money.ts';
 import type { Product } from '../../domain/types.ts';
 import { METHOD_LABEL } from '../cash/shift.ts';
-import { AUTH_HOW, conflictsOf, COVERAGE_LABEL, FIELD_LABEL, KIND_LABEL, lineValue, ORDER_LABEL, partStates, pendingReceipts, qtyText, requiredToAuthorize, validateOrder, type AuthHow, type OrderKind, type ServiceOrder } from './ordens.ts';
+import { NICHES, type NicheId } from '../edicao/ramos.ts';
+import { ProfitBox } from './ResultadoOs.tsx';
+import { AUTH_HOW, checkDiscount, conflictsOf, COVERAGE_LABEL, FIELD_LABEL, KIND_LABEL, lineValue, ORDER_LABEL, orderTotal, partStates, pendingReceipts, qtyText, requiredToAuthorize, validateOrder, type AuthHow, type OrderKind, type ServiceOrder } from './ordens.ts';
 import { Agenda } from './Agenda.tsx';
 import { FieldSection, HowField, Review } from './Atendimento.tsx';
 import { Garantias } from './Garantias.tsx';
@@ -15,8 +17,8 @@ import type { WarrantyHit } from '../../../server/modules/servicos/garantia.ts';
 import { quoteLink } from './mensagem.ts';
 import type { Orders } from './useOrders.ts';
 
-interface Props { orders: Orders; storeName: string; catalog: Product[]; byId: Map<string, Product>; customers: string[]; online: boolean; can: (permission: string) => boolean; onCharge: (o: ServiceOrder) => void; onClose: () => void }
-type View = { kind: 'list' } | { kind: 'form' | 'detail' | 'authorize' | 'pay' | 'refund' | 'deliver' | 'cancel' | 'review' | 'serials'; id: string | null; claim?: WarrantyHit };
+interface Props { orders: Orders; storeName: string; niche?: NicheId; catalog: Product[]; byId: Map<string, Product>; customers: string[]; online: boolean; can: (permission: string) => boolean; onCharge: (o: ServiceOrder) => void; onClose: () => void }
+type View = { kind: 'list' } | { kind: 'form' | 'detail' | 'authorize' | 'pay' | 'refund' | 'deliver' | 'cancel' | 'review' | 'serials' | 'discount'; id: string | null; claim?: WarrantyHit };
 
 
 export function OrdersDialog(props: Props) {
@@ -26,7 +28,7 @@ export function OrdersDialog(props: Props) {
   useEffect(() => setError(''), [view, setError]);
   const order = view.kind !== 'list' && view.id ? orders.list.find((o) => o.id === view.id) ?? null : null;
   const detail = (id: string) => setView({ kind: 'detail', id }), list = () => setView({ kind: 'list' });
-  if (view.kind === 'form') return <OrderForm key={view.id ?? 'new'} order={order} claim={view.claim} orders={orders} catalog={catalog} byId={byId} customers={customers} onBack={() => (order ? detail(order.id) : list())} onSaved={detail} />;
+  if (view.kind === 'form') return <OrderForm key={view.id ?? 'new'} niche={props.niche} order={order} claim={view.claim} orders={orders} catalog={catalog} byId={byId} customers={customers} onBack={() => (order ? detail(order.id) : list())} onSaved={detail} />;
   if (order) {
     const back = () => detail(order.id), p = { order, orders, onBack: back };
     if (view.kind === 'authorize') return <Authorize {...p} canExcept />;
@@ -34,6 +36,7 @@ export function OrdersDialog(props: Props) {
     if (view.kind === 'deliver') return <Deliver {...p} byId={byId} />;
     if (view.kind === 'review' && order.field?.toReview) return <Review {...p} catalog={catalog} byId={byId} />;
     if (view.kind === 'serials') return <Serials {...p} byId={byId} />;
+    if (view.kind === 'discount') return <Discount {...p} />;
     if (view.kind === 'cancel') return <Cancel {...p} onDone={list} />;
     return <Detail {...props} order={order} go={(kind) => setView({ kind, id: order.id })} onBack={list} />;
   }
@@ -66,7 +69,7 @@ export function OrdersDialog(props: Props) {
   );
 }
 
-function Detail({ order: o, orders, storeName, byId, can, online, onCharge, go, onBack }: Props & { order: ServiceOrder; go: (k: 'form' | 'authorize' | 'pay' | 'refund' | 'deliver' | 'cancel' | 'review' | 'serials') => void; onBack: () => void }) {
+function Detail({ order: o, orders, storeName, byId, can, online, onCharge, go, onBack }: Props & { order: ServiceOrder; go: (k: 'form' | 'authorize' | 'pay' | 'refund' | 'deliver' | 'cancel' | 'review' | 'serials' | 'discount') => void; onBack: () => void }) {
   const states = new Map(partStates(o, (id) => !!byId.get(id) && !byId.get(id)!.service).map((s) => [s.sku, s]));
   const open = o.status !== 'faturada' && o.status !== 'cancelada', working = o.status === 'autorizada' || o.status === 'execucao';
   const waiting = working && [...states.values()].some((s) => s.left > 0), link = quoteLink(o, storeName, (id) => nameOf(byId.get(id)));
@@ -95,7 +98,8 @@ function Detail({ order: o, orders, storeName, byId, can, online, onCharge, go, 
         {o.items.map((i) => { const s = states.get(i.productId); return <tr key={i.productId}><td>{nameOf(byId.get(i.productId))}{o.serials.some((x) => x.sku === i.productId) && <small className="os-sub">Série: {o.serials.filter((x) => x.sku === i.productId).map((x) => x.serial).join(', ')}</small>}{o.warranties.filter((w) => w.sku === i.productId).map((w) => <small key={w.sku} className="os-sub">Garantia até {dateBR(w.until)}</small>)}</td><td>{qtyText(i.qty)}</td>
           <td>{!s ? 'Serviço' : !o.auth ? 'Reserva ao autorizar' : !s.left ? 'Com o técnico' : s.out ? `${qtyText(s.out)} com o técnico, ${qtyText(s.left)} reservado` : 'Reservado'}</td><td className="num">{formatBRL(lineValue(i.price, i.qty))}</td></tr>; })}
       </tbody></table>
-      <div className="os-sum"><span>Total</span><strong>{formatBRL(o.total)}</strong>{o.paid > 0 && <><span>Sinal recebido</span><strong>{formatBRL(o.paid)}</strong><span>Falta receber</span><strong>{formatBRL(o.total - o.paid)}</strong></>}</div>
+      <div className="os-sum">{o.discount > 0 && <><span>Valor cheio</span><strong>{formatBRL(orderTotal(o.items))}</strong><span>Desconto</span><strong>{formatBRL(-o.discount)}</strong></>}<span>Total</span><strong>{formatBRL(o.total)}</strong>{o.paid > 0 && <><span>Sinal recebido</span><strong>{formatBRL(o.paid)}</strong><span>Falta receber</span><strong>{formatBRL(o.total - o.paid)}</strong></>}</div>
+      {online && can('reports') && o.items.length > 0 && <ProfitBox id={o.id} stamp={o.updatedAt} />}
       <FieldSection order={o} orders={orders} online={online} can={can} />
       {o.moves.length > 0 && <details className="os-moves"><summary>Movimentação das peças</summary><ul>{o.moves.map((m, n) => <li key={n}>{when(m.at)}: {m.kind === 'saida' ? 'saiu com' : 'voltou de'} {m.person}, {m.items.map((i) => `${qtyText(i.qty)} ${nameOf(byId.get(i.sku))}`).join(', ')} ({m.userName})</li>)}</ul></details>}
       {open && <div className="os-actions">
@@ -103,6 +107,7 @@ function Detail({ order: o, orders, storeName, byId, can, online, onCharge, go, 
         {o.status === 'concluida' && <button className="btn" disabled={orders.busy} onClick={() => void orders.run('order.reopen', { id: o.id })}>Reabrir serviço</button>}
         {states.size > 0 && can('picking') && <button className="btn" onClick={() => go('serials')}>Números de série</button>}
         {link && <a className="btn" href={link} target="_blank" rel="noreferrer"><MessageCircle size={14} />Enviar por WhatsApp</a>}
+        {o.items.length > 0 && o.coverage !== 'garantia' && can('sale') && <button className="btn" onClick={() => go('discount')}>{o.discount ? 'Mudar desconto' : 'Dar desconto'}</button>}
         {o.total > o.paid && can('cash') && <button className="btn" onClick={() => go('pay')}>Receber sinal</button>}
         {o.paid > 0 && can('cancel') && <button className="btn" onClick={() => go('refund')}>Devolver sinal</button>}
         {can('cancel') && <button className="btn danger" onClick={() => go('cancel')}>Cancelar OS</button>}
@@ -139,6 +144,18 @@ function Money({ order: o, orders, onBack, refund }: Step & { refund: boolean })
   </StepModal>;
 }
 
+function Discount({ order: o, orders, onBack }: Step) {
+  const gross = orderTotal(o.items), [text, setText] = useState(() => (o.discount ? formatBRL(o.discount) : '')), percent = /^\s*(\d{1,2}(?:[.,]\d+)?)\s*%\s*$/.exec(text);
+  const value = percent ? Math.round((gross * Number(percent[1].replace(',', '.'))) / 100) : text.trim() ? parseBRL(text) : 0;
+  let problem = ''; try { if (value === null) problem = 'Use um valor como 50,00 ou 10%'; else checkDiscount(o, value); } catch (e) { problem = (e as Error).message; }
+  return <StepModal title={`Desconto na OS ${o.number}`} orders={orders} onBack={onBack} action={value ? 'Aplicar desconto' : 'Tirar desconto'} disabled={!!problem || value === o.discount} onSubmit={() => void orders.run('order.discount', { id: o.id, discount: value }).then((r) => r && onBack())}>
+    <label className="wide">Desconto em reais ou em %<input data-autofocus inputMode="text" placeholder="50,00 ou 10%" value={text} onChange={(e) => setText(e.target.value)} /></label>
+    <div className="os-sum wide"><span>Valor cheio</span><strong>{formatBRL(gross)}</strong><span>Desconto</span><strong>{formatBRL(-(value ?? 0))}</strong><span>Fica por</span><strong>{formatBRL(Math.max(0, gross - (value ?? 0)))}</strong></div>
+    {problem && text.trim() && <p className="wide os-error">{problem}</p>}
+    <p className="wide muted">Quem não tem permissão de desconto precisa da aprovação do gerente ou do dono.</p>
+  </StepModal>;
+}
+
 function Deliver({ order: o, orders, onBack, byId }: Step & { byId: Map<string, Product> }) {
   const left = partStates(o, (id) => !!byId.get(id) && !byId.get(id)!.service).filter((s) => s.left > 0);
   const [to, setTo] = useState(o.technician), [qty, setQty] = useState<Record<string, string>>(() => Object.fromEntries(left.map((s) => [s.sku, qtyText(s.left)])));
@@ -170,7 +187,7 @@ function Serials({ order: o, orders, onBack, byId }: Step & { byId: Map<string, 
 
 const toInput = (ms: number | null) => (ms ? new Date(ms - new Date(ms).getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : '');
 
-function OrderForm({ order, claim, orders, catalog, byId, customers, onBack, onSaved }: { order: ServiceOrder | null; claim?: WarrantyHit; orders: Orders; catalog: Product[]; byId: Map<string, Product>; customers: string[]; onBack: () => void; onSaved: (id: string) => void }) {
+function OrderForm({ niche, order, claim, orders, catalog, byId, customers, onBack, onSaved }: { niche?: NicheId; order: ServiceOrder | null; claim?: WarrantyHit; orders: Orders; catalog: Product[]; byId: Map<string, Product>; customers: string[]; onBack: () => void; onSaved: (id: string) => void }) {
   const [id] = useState(() => order?.id ?? newCommandId());
   const [f, setF] = useState({ customer: order?.customer ?? claim?.customer ?? '', phone: order?.phone ?? claim?.phone ?? '', address: order?.address ?? claim?.address ?? '', fieldType: order?.fieldType ?? '', equipment: order?.equipment ?? '', technician: order?.technician ?? '', description: order?.description ?? '', scheduled: toInput(order?.scheduledAt ?? null) });
   const [kind, setKind] = useState<OrderKind>(order?.kind ?? 'campo');
@@ -182,7 +199,7 @@ function OrderForm({ order, claim, orders, catalog, byId, customers, onBack, onS
   const agreed = new Map(order && order.status !== 'orcamento' ? order.items.map((i) => [i.productId, i.price]) : []);
   const coverage = order?.coverage ?? (claim ? 'garantia' : '');
   const price = (pid: string) => coverage === 'garantia' || (coverage === 'contrato' && byId.get(pid)?.service) ? 0 : agreed.get(pid) ?? byId.get(pid)?.price ?? 0;
-  const total = items.reduce((n, i) => n + lineValue(price(i.productId), milli(i.qty) || 0), 0);
+  const discount = order?.discount ?? 0, total = Math.max(0, items.reduce((n, i) => n + lineValue(price(i.productId), milli(i.qty) || 0), 0) - discount);
   const raised = !!order?.auth && order.status !== 'orcamento' && total > order.auth.total, missing = raised ? Math.max(0, requiredToAuthorize(orders.rules, total) - order.paid) : 0;
   const technicians = [...new Set([...orders.field.technicians, ...orders.list.map((o) => o.technician)].filter(Boolean))], at = f.scheduled ? new Date(f.scheduled).getTime() : null;
   const clash = conflictsOf(orders.list, { id, kind, technician: f.technician, scheduledAt: at, fieldType: f.fieldType }, orders.field.types), unknown = kind === 'campo' && orders.field.linked && f.technician.trim() && !orders.field.technicians.some((t) => t.toLowerCase() === f.technician.trim().toLowerCase());
@@ -202,7 +219,8 @@ function OrderForm({ order, claim, orders, catalog, byId, customers, onBack, onS
         <label>Cliente<input data-autofocus list="os-clientes" maxLength={120} {...field('customer')} /></label>
         <label>Telefone<input inputMode="tel" maxLength={30} {...field('phone')} /></label>
         {kind === 'campo' ? <label className="wide">Endereço<input maxLength={200} {...field('address')} /></label>
-          : <label className="wide">Aparelho, número de série e acessórios<input maxLength={200} {...field('equipment')} /></label>}
+          : <label className="wide">Aparelho, número de série e acessórios<input maxLength={200} placeholder={niche && NICHES[niche].bench} {...field('equipment')} /></label>}
+        {!order && !claim && niche && <div className="wide os-jobs" role="group" aria-label="Textos prontos">{NICHES[niche].jobs.map((j) => <button key={j.label} type="button" className="btn" onClick={() => setF({ ...f, description: j.text, fieldType: orders.field.types.some((t) => t.key === j.type) ? j.type : f.fieldType })}>{j.label}</button>)}</div>}
         <label className="wide">{kind === 'campo' ? 'Serviço' : 'Defeito ou serviço'}<textarea rows={2} maxLength={1000} {...field('description')} /></label>
         <label>Técnico<input list="os-tecnicos" maxLength={80} {...field('technician')} /></label>
         <label>{kind === 'campo' ? 'Data e hora' : 'Previsão de entrega'}<input type="datetime-local" {...field('scheduled')} /></label>
@@ -227,7 +245,7 @@ function OrderForm({ order, claim, orders, catalog, byId, customers, onBack, onS
               <button className="icon-btn danger" aria-label={`Remover ${p?.name ?? 'item inativo'}`} onClick={() => setItems(items.filter((_, k) => k !== n))}><Trash2 size={15} /></button>
             </div>); })}
         </div>
-        <div className="total wide"><span>Total da OS</span><strong>{formatBRL(total)}</strong></div>
+        <div className="total wide"><span>Total da OS{discount > 0 && `, com desconto de ${formatBRL(discount)}`}</span><strong>{formatBRL(total)}</strong></div>
         {raised && <div className="wide os-warn os-form"><p className="wide">O valor subiu de {formatBRL(order.auth!.total)} para {formatBRL(total)}. Registre quem autorizou o aumento.</p>
           <label>Quem autorizou<input value={by} maxLength={120} onChange={(e) => setBy(e.target.value)} /></label><HowField how={how} set={setHow} />
           {missing > 0 && <label className="wide os-check"><input type="checkbox" checked={exception} onChange={(e) => setException(e.target.checked)} />Falta receber {formatBRL(missing)} pela regra da loja. Autorizar mesmo assim (precisa do gerente)</label>}</div>}

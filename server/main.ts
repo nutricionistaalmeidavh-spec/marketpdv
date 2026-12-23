@@ -11,6 +11,7 @@ import { runContracts } from './modules/servicos/contratos.ts';
 import { emitChange } from './modules/rede/events.ts';
 import { createBridge } from './modules/nuvem/ponte.ts';
 import { startFiscal } from './modules/fiscal/runtime.ts';
+import { isDemo, seedDemo } from './demo.ts';
 import { getLicense } from './modules/licenca/instancia.ts';
 
 const dataDir = resolve(process.env.MARKETPDV_DATA || 'data');
@@ -21,6 +22,7 @@ setInterval(() => void license.revalidate(), 24 * 60 * 60 * 1000).unref();
 const dbPath = join(dataDir, 'marketpdv.db');
 // Atualização com migrations novas: guarda uma cópia antes de mexer no esquema.
 const db = openDb(dbPath, { beforeMigrate: backupBeforeMigrate(backupDirOf(dataDir)) });
+if (isDemo() && seedDemo(db)) console.log('Demonstração: loja fictícia criada');
 // MARKETPDV_STATIC (app instalado): também serve a tela de dist/.
 let currentDb = db;
 let printing=false;

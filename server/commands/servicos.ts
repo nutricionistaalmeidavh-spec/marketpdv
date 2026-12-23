@@ -5,13 +5,16 @@ import { check, ruleError } from '../errors.ts';
 import { can } from '../permissions.ts';
 import { addDays, isInt, localDate, RuleError } from '../../src/features/shared/rules.ts';
 import { DEFAULT_STORE, validateStore, type StoreProfile } from '../../src/features/edicao/edicao.ts';
-import { orderTotal, partStates, qtyText, pendingReceipts, requiredToAuthorize, validateAuthorization, validateLines, validateOrder, validateRules, validateSerials, type Authorization, type Coverage, type OrderItem, type ServiceOrder } from '../../src/features/servicos/ordens.ts';
+import { checkDiscount, orderTotal, partStates, qtyText, pendingReceipts, requiredToAuthorize, validateAuthorization, validateLines, validateOrder, validateRules, validateSerials, type Authorization, type Coverage, type OrderItem, type ServiceOrder } from '../../src/features/servicos/ordens.ts';
 import { hasWarranty } from '../modules/servicos/garantia.ts';
 import { getOrder, mustOrder, orderRules, reservedBySku, restockFromOrder, shelfQty } from '../modules/servicos/repo.ts';
 import { loadCashBook, loadCatalog, loadStockSnapshot, saveCashBook, saveStock } from '../modules/p1/repo.ts';
 import { recordReceipt, recordRefund } from '../../src/features/cash/shift.ts';
 import { issue } from '../../src/features/stock/ledger.ts';
 import { formatBRL } from '../../src/domain/money.ts';
+import { validateTechnician } from '../../src/features/servicos/lucro.ts';
+import { getLicense } from '../modules/licenca/instancia.ts';
+import { randomUUID } from 'node:crypto';
 
 function rules<T>(fn: () => T): T {
   try { return fn(); } catch (e) { if (e instanceof RuleError) throw ruleError(e.message); throw e; }
@@ -76,6 +79,8 @@ function priced(db: Db, items: { productId: string; qty: number }[], old: Servic
     return { productId: i.productId, qty: i.qty, price: free ? 0 : kept.get(i.productId) ?? p.price };
   });
 }
+/** Se os itens diminuíram, o desconto não passa do que restou. */
+const capDiscount = (db: Db, id: string) => { const o = getOrder(db, id)!, gross = orderTotal(o.items); if (o.discount > gross) db.prepare('UPDATE service_orders SET discount = ? WHERE id = ?').run(gross, id); };
 /** Uma OS autorizada só muda de valor para cima com nova autorização. */
 const raises = (old: ServiceOrder | null, total: number) => !!old?.auth && old.status !== 'orcamento' && total > old.auth.total;
 
@@ -86,14 +91,15 @@ registerCommand({
   approval: ({ db, user }, d) => {
     const old = getOrder(db, d.id);
     if (!old) return d.warrantyOf && !hasWarranty(db, d.warrantyOf, localDate(Date.now())) && !can(user, 'discount') ? { reason: 'A garantia dessa OS já venceu. Atender sem cobrar precisa do gerente', permission: 'discount' } : null;
-    const total = rules(() => orderTotal(priced(db, d.items, old)));
+    const total = rules(() => orderTotal(priced(db, d.items, old), old.discount));
     return raises(old, total) ? depositApproval({ db, user }, total, old.paid, d.authorization) : null;
   },
+  summary: ({ db }, d) => { const old = getOrder(db, d.id); return [...(old ? [['OS', String(old.number)] as [string, string]] : []), ['Cliente', d.customer], ['Serviço', d.description.slice(0, 120)], ...(old ? [['Valor novo', formatBRL(orderTotal(priced(db, d.items, old), old.discount))] as [string, string]] : [])]; },
   run: ({ db, user, now }, d) => {
     const old = getOrder(db, d.id);
     if (old) mustOrder(db, d.id, 'orcamento', 'autorizada', 'execucao');
     const origin = !old && d.warrantyOf ? mustOrder(db, d.warrantyOf, 'concluida', 'faturada') : null, coverage: Coverage = old?.coverage ?? (origin ? 'garantia' : '');
-    const items = priced(db, d.items, old, coverage), total = rules(() => orderTotal(items));
+    const items = priced(db, d.items, old, coverage), total = rules(() => orderTotal(items, old?.discount));
     if (old && old.status !== 'orcamento') {
       check(items.length || coverage, 'A OS autorizada precisa ter ao menos um item');
       const { catalog, states } = partsOf(db, old);
@@ -105,6 +111,7 @@ registerCommand({
        ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,customer=excluded.customer,phone=excluded.phone,address=excluded.address,equipment=excluded.equipment,technician=excluded.technician,
        description=excluded.description,scheduled_at=excluded.scheduled_at,items=excluded.items,total=excluded.total,field_type=excluded.field_type,updated_at=excluded.updated_at`,
     ).run(d.id, old?.number ?? nextNumber(db, 'service_order'), d.kind, d.customer, d.phone, d.address, d.equipment, d.technician, d.description, d.scheduledAt, JSON.stringify(items), total, d.fieldType, coverage, origin?.id ?? null, user.id, now, now);
+    capDiscount(db, d.id);
     if (origin) { setAuth(db, d.id, { by: `Garantia da OS ${origin.number}`, how: 'garantia', exception: false }, user.id, 0, now); touch(db, d.id, now, 'autorizada'); }
     if (raises(old, total)) { missingDeposit(db, total, old!.paid, d.authorization); setAuth(db, d.id, d.authorization!, user.id, total, now); }
     // Item retirado do pedido não pode continuar separado.
@@ -115,20 +122,62 @@ registerCommand({
   auditDetail: (d, r) => ({ status: r.status, items: d.items.length, total: r.total, ...(d.authorization ? { autorizou: d.authorization.by, excecao: d.authorization.exception } : {}) }),
 });
 
+/** Também é o caminho do dono, quando autoriza pelo celular. */
+export function authorizeOrder(db: Db, id: string, a: Authorization, userId: string, now: number) {
+  const o = mustOrder(db, id, 'orcamento');
+  check(o.items.length, 'Inclua peças ou serviços antes de autorizar');
+  const missing = missingDeposit(db, o.total, o.paid, a);
+  setAuth(db, o.id, a, userId, o.total, now);
+  touch(db, o.id, now, 'autorizada');
+  const next = getOrder(db, o.id)!;
+  return { number: o.number, order: next, shortages: shortages(db, next), missing };
+}
+const orderSummary = (o: ServiceOrder | null): [string, string][] => (o ? [['OS', String(o.number)], ['Cliente', o.customer], ['Serviço', o.description.slice(0, 120)], ['Valor da OS', formatBRL(o.total)]] : []);
+
+export function setDiscount(db: Db, id: string, discount: number, now: number) {
+  const o = mustOrder(db, id, 'orcamento', 'autorizada', 'execucao', 'concluida');
+  rules(() => checkDiscount(o, discount));
+  const total = orderTotal(o.items, discount);
+  db.prepare('UPDATE service_orders SET discount = ?, total = ?, updated_at = ? WHERE id = ?').run(discount, total, now, id);
+  return { number: o.number, discount, total };
+}
+registerCommand({
+  action: 'order.discount',
+  permission: 'sale',
+  parse: (v) => { const discount = obj(v).discount; check(isInt(discount), 'Desconto inválido'); return { id: orderId(v), discount }; },
+  approval: ({ db, user }, d) => {
+    const o = mustOrder(db, d.id, 'orcamento', 'autorizada', 'execucao', 'concluida');
+    rules(() => checkDiscount(o, d.discount));
+    return d.discount > o.discount && !can(user, 'discount') ? { reason: `Desconto de ${formatBRL(d.discount)} na OS ${o.number} precisa de aprovação`, permission: 'discount' } : null;
+  },
+  summary: ({ db }, d) => { const o = getOrder(db, d.id); return o ? [...orderSummary(o).slice(0, 3), ['Valor cheio', formatBRL(orderTotal(o.items))], ['Desconto', formatBRL(d.discount)], ['Fica por', formatBRL(orderTotal(o.items, d.discount))]] : []; },
+  run: ({ db, now }, d) => setDiscount(db, d.id, d.discount, now),
+  entity: osEntity,
+  auditDetail: (d, r) => ({ desconto: d.discount, total: r.total }),
+});
+
+registerCommand({
+  action: 'technician.save',
+  permission: 'finance',
+  parse: (v) => rules(() => validateTechnician(v)),
+  run: ({ db, now }, d) => {
+    const same = db.prepare('SELECT id FROM technicians WHERE name = ? COLLATE NOCASE').get(d.name) as { id: string } | undefined, id = d.id ?? randomUUID();
+    check(!same || same.id === d.id, `${d.name} já está na lista`);
+    if (d.id) check(db.prepare('UPDATE technicians SET name = ?, service_bps = ?, parts_bps = ?, active = ? WHERE id = ?').run(d.name, d.serviceBps, d.partsBps, d.active ? 1 : 0, id).changes, 'Técnico não encontrado');
+    else db.prepare('INSERT INTO technicians(id,name,service_bps,parts_bps,active,created_at) VALUES(?,?,?,?,?,?)').run(id, d.name, d.serviceBps, d.partsBps, d.active ? 1 : 0, now);
+    return { ...d, id };
+  },
+  entity: (_d, r) => 'tecnico:' + r.id,
+  auditDetail: (d) => ({ nome: d.name, servico: d.serviceBps, pecas: d.partsBps, ativo: d.active }),
+});
+
 registerCommand({
   action: 'order.authorize',
   permission: 'sale',
   parse: (v) => ({ id: orderId(v), ...rules(() => validateAuthorization(v)) }),
   approval: ({ db, user }, d) => { const o = getOrder(db, d.id); return o ? depositApproval({ db, user }, o.total, o.paid, d) : null; },
-  run: ({ db, user, now }, d) => {
-    const o = mustOrder(db, d.id, 'orcamento');
-    check(o.items.length, 'Inclua peças ou serviços antes de autorizar');
-    const missing = missingDeposit(db, o.total, o.paid, d);
-    setAuth(db, o.id, d, user.id, o.total, now);
-    touch(db, o.id, now, 'autorizada');
-    const next = getOrder(db, o.id)!;
-    return { number: o.number, order: next, shortages: shortages(db, next), missing };
-  },
+  summary: ({ db }, d) => orderSummary(getOrder(db, d.id)),
+  run: ({ db, user, now }, d) => authorizeOrder(db, d.id, d, user.id, now),
   entity: osEntity,
   auditDetail: (d, r) => ({ autorizou: d.by, como: d.how, total: r.order.total, ...(r.missing ? { excecao: true, faltava: r.missing } : {}) }),
 });
@@ -170,7 +219,8 @@ function giveBack(c: CommandContext, o: ServiceOrder, from: string, items: Line[
   }
   if (leftover && o.status !== 'cancelada') {
     const rest = o.items.flatMap((i) => { const back = items.find((x) => x.sku === i.productId)?.qty ?? 0; return i.qty > back ? [{ ...i, qty: i.qty - back }] : []; });
-    db.prepare('UPDATE service_orders SET items = ?, total = ? WHERE id = ?').run(JSON.stringify(rest), orderTotal(rest), o.id);
+    db.prepare('UPDATE service_orders SET items = ?, total = ? WHERE id = ?').run(JSON.stringify(rest), orderTotal(rest, o.discount), o.id);
+    capDiscount(db, o.id);
   }
   logMove(c, o.id, 'volta', from, items, tag);
   touch(db, o.id, now);
@@ -293,6 +343,7 @@ registerCommand({
       check(can(user, 'sale'), 'Incluir peças na OS precisa de permissão de venda');
       if (p.raised) { check(d.authorization, `Com as peças a mais o valor passou de ${formatBRL(p.o.auth!.total)} para ${formatBRL(p.total)}. Registre a autorização do cliente`); missingDeposit(db, p.total, p.o.paid, d.authorization); setAuth(db, p.o.id, d.authorization, user.id, p.total, now); }
       db.prepare('UPDATE service_orders SET items = ?, total = ? WHERE id = ?').run(JSON.stringify(p.items), p.total, p.o.id);
+      capDiscount(db, p.o.id);
       shortages = deliver(c, getOrder(db, p.o.id)!, who, p.extras, ':extra');
     }
     db.prepare('UPDATE service_order_field SET reviewed_round = ? WHERE order_id = ?').run(p.o.round, p.o.id);
@@ -315,7 +366,7 @@ function reviewPlan(db: Db, d: { id: string; leftovers: Line[]; extras: { id: st
   const added = priced(db, [...extra].filter(([k]) => !o.items.some((i) => i.productId === k)).map(([productId, qty]) => ({ productId, qty })), null, o.coverage), items = [...kept, ...added];
   const catalog = new Map(loadCatalog(db, [...extra.keys()]).map((p) => [p.id, p]));
   for (const k of extra.keys()) check(catalog.get(k) && !catalog.get(k)!.service, 'Escolha um produto com estoque para a peça a mais');
-  const total = rules(() => orderTotal(items));
+  const total = rules(() => orderTotal(items, o.discount));
   return { o, items, total, raised: raises(o, total), extras: [...extra].map(([sku, qty]) => ({ sku, qty })) };
 }
 
@@ -387,6 +438,7 @@ registerCommand({
   parse: parseMoney,
   run: (c, d) => {
     const o = mustOrder(c.db, d.id, 'orcamento', 'autorizada', 'execucao', 'concluida');
+    check(getLicense().status().usable, 'Licença vencida. Regularize em Gestão > Licença para voltar a receber');
     check(o.paid + d.amount <= o.total, `Falta receber só ${formatBRL(Math.max(0, o.total - o.paid))} desta OS`);
     const before = loadCashBook(c.db, c.user.id);
     saveCashBook(c.db, before, rules(() => recordReceipt(before, c.user.id, { id: c.commandId, method: d.method, amount: d.amount, ref: 'os:' + o.id, reason: `Sinal da OS ${o.number}` }, c.now)), c.user.id);

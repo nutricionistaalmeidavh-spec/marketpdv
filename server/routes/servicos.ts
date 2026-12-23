@@ -2,12 +2,18 @@ import { registerRoute } from '../routes.ts';
 import { storeProfile } from '../commands/servicos.ts';
 import { listOrders, orderRules, pickingOrders, reservedBySku, shelfQty } from '../modules/servicos/repo.ts';
 import { AppError } from '../errors.ts';
-import { fieldInfo } from '../modules/servicos/campo.ts';
+import { approvalsOn, fieldInfo } from '../modules/servicos/campo.ts';
 import { listContracts } from '../modules/servicos/contratos.ts';
 import { findWarranties } from '../modules/servicos/garantia.ts';
 import { readPhoto } from '../modules/nuvem/fotos.ts';
 import { loadCatalog } from '../modules/p1/repo.ts';
 import { partStates } from '../../src/features/servicos/ordens.ts';
+import { check } from '../errors.ts';
+import { requestApproval } from '../commands.ts';
+import { cancelApproval, readApproval } from '../approvals.ts';
+import { nudgeBridge } from '../modules/nuvem/ponte.ts';
+import { orderProfit, profitReport } from '../modules/servicos/lucro.ts';
+import { getOrder } from '../modules/servicos/repo.ts';
 import type { PickingData } from '../../src/features/servicos/separacao.ts';
 
 registerRoute({ method: 'GET', path: '/api/store', handler: ({ db }) => storeProfile(db) });
@@ -36,3 +42,28 @@ registerRoute({
     };
   },
 });
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+registerRoute({
+  method: 'GET', path: '/api/orders/profit', permission: 'reports',
+  handler: ({ db, url }) => {
+    const id = url.searchParams.get('id');
+    if (id) { const o = getOrder(db, id); check(o, 'Ordem de serviço não encontrada'); return orderProfit(db, o); }
+    const from = url.searchParams.get('de') ?? '', to = url.searchParams.get('ate') ?? '';
+    check(DAY.test(from) && DAY.test(to) && from <= to, 'Período inválido');
+    return { rows: profitReport(db, Date.parse(from + 'T00:00:00-03:00'), Date.parse(to + 'T00:00:00-03:00') + 86_400_000) };
+  },
+});
+
+// ---------------- Aprovação pelo celular do dono ----------------
+registerRoute({
+  method: 'POST', path: '/api/approvals',
+  handler: ({ db, body, user }) => {
+    check(approvalsOn(db), 'O app do dono não está ligado ou precisa ser atualizado');
+    const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>, r = requestApproval(db, user!, { action: b.action, data: b.data });
+    nudgeBridge();
+    return r;
+  },
+});
+registerRoute({ method: 'GET', path: '/api/approvals', handler: ({ db, url, user }) => (url.searchParams.has('id') ? readApproval(db, url.searchParams.get('id')!, user!.id, Date.now()) : { on: approvalsOn(db) }) });
+registerRoute({ method: 'POST', path: '/api/approvals/cancel', handler: ({ db, body, user }) => { cancelApproval(db, String((body as { id?: unknown })?.id ?? ''), user!.id, Date.now()); nudgeBridge(); return { ok: true }; } });

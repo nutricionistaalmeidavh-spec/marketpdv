@@ -29,7 +29,7 @@ function toOrders(db: Db, rows: Row[]): StoredOrder[] {
   const moves = db.prepare('SELECT kind,person,items,user_name,at FROM service_order_moves WHERE order_id = ? ORDER BY at DESC, rowid DESC LIMIT 20');
   return rows.map((r) => ({
     id: r.id, number: r.number, kind: r.kind, status: r.status, customer: r.customer, phone: r.phone, address: r.address, equipment: r.equipment,
-    technician: r.technician, description: r.description, scheduledAt: r.scheduled_at, items: JSON.parse(r.items), total: r.total, paid: r.paid,
+    technician: r.technician, description: r.description, scheduledAt: r.scheduled_at, items: JSON.parse(r.items), discount: r.discount, total: r.total, paid: r.paid,
     auth: r.auth_at === null ? null : { at: r.auth_at, by: r.auth_by, how: r.auth_how, total: r.auth_total },
     parts: (parts.all(r.id) as Row[]).map((p) => ({ sku: p.sku, separated: p.separated, taken: p.taken, returned: p.returned })),
     moves: (moves.all(r.id) as Row[]).map((m) => ({ kind: m.kind, person: m.person, items: JSON.parse(m.items), userName: m.user_name, at: m.at })),

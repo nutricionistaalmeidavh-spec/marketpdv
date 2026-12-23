@@ -14,8 +14,9 @@ import { AppError } from './errors.ts';
 import { can, type Permission } from './permissions.ts';
 import { verifyPassword, type User } from './auth.ts';
 import type { RateLimiter } from './auth.ts';
+import { openApproval, useApproval, type ApprovalRequest } from './approvals.ts';
 import { emitChange,type Topic } from './modules/rede/events.ts';
-const TOPICS: Record<string,Topic[]> = { sale:['vendas','estoque','caixas','financeiro'], order:['vendas','estoque','caixas'], store:['configuracoes'], contract:['financeiro','vendas'], fiscal:['vendas'], product:['produtos','precos'], stock:['estoque'], purchase:['estoque','compras','financeiro'], supplier:['compras'], cash:['caixas'], receivable:['caixas','clientes','financeiro'], promotion:['precos'], customer:['clientes'], pagamentos:['configuracoes'], point:['configuracoes'], settings:['configuracoes'], finance:['financeiro'] };
+const TOPICS: Record<string,Topic[]> = { sale:['vendas','estoque','caixas','financeiro'], order:['vendas','estoque','caixas'], technician:['financeiro'], store:['configuracoes'], contract:['financeiro','vendas'], fiscal:['vendas'], product:['produtos','precos'], stock:['estoque'], purchase:['estoque','compras','financeiro'], supplier:['compras'], cash:['caixas'], receivable:['caixas','clientes','financeiro'], promotion:['precos'], customer:['clientes'], pagamentos:['configuracoes'], point:['configuracoes'], settings:['configuracoes'], finance:['financeiro'] };
 
 export interface CommandContext {
   db: Db;
@@ -40,6 +41,8 @@ export interface CommandDef<D = unknown, R = unknown> {
   run: (ctx: CommandContext, data: D) => R;
   /** Quando devolve uma regra, a ação só roda com { approval: { username, password } } de outro usuário. */
   approval?: (ctx: Omit<CommandContext, 'approvedBy'>, data: D) => ApprovalRule | null;
+  /** O que o dono vê no celular antes de aprovar. */
+  summary?: (ctx: Omit<CommandContext, 'approvedBy'>, data: D) => [string, string][];
   /** Entidade afetada, para a auditoria. */
   entity?: (data: D, result: R) => string | null;
   /** Detalhe curto para a auditoria (campos sensíveis são omitidos automaticamente). */
@@ -74,10 +77,23 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const requestHash = (action: string, data: unknown) =>
   createHash('sha256').update(action + '\n' + JSON.stringify(data ?? null)).digest('hex');
 
-function splitApproval(data: unknown): { data: unknown; approval: { username?: unknown; password?: unknown } | null } {
+function splitApproval(data: unknown): { data: unknown; approval: { username?: unknown; password?: unknown; request?: unknown } | null } {
   if (!data || typeof data !== 'object' || Array.isArray(data) || !('approval' in data)) return { data, approval: null };
   const { approval, ...rest } = data as Record<string, unknown>;
   return { data: rest, approval: approval && typeof approval === 'object' ? (approval as Record<string, unknown>) : null };
+}
+
+/** Registra o pedido de aprovação desta operação exata. Só existe quando a operação precisa mesmo dela. */
+export function requestApproval(db: Db, user: User, input: { action: unknown; data?: unknown }, now = Date.now()): ApprovalRequest {
+  const def = typeof input.action === 'string' ? registry.get(input.action) : undefined;
+  if (!def) throw new AppError(400, 'Ação desconhecida');
+  if (!can(user, def.permission)) throw new AppError(403, 'Seu perfil não permite esta operação');
+  const { data: raw } = splitApproval(input.data), data = def.parse(raw);
+  return transaction(db, () => {
+    const base = { db, user, now, commandId: '' }, rule = def.approval?.(base, data);
+    if (!rule) throw new AppError(409, 'Esta operação não precisa mais de aprovação. Tente de novo');
+    return openApproval(db, user, { action: def.action, hash: requestHash(def.action, raw), permission: rule.permission, reason: rule.reason, detail: def.summary?.(base, data) ?? [] }, now);
+  });
 }
 
 export function executeCommand(
@@ -118,12 +134,15 @@ export function executeCommand(
     const rule = def.approval?.(base, data);
     if (rule) {
       if (!approval) throw new AppError(403, rule.reason, { approval: true, permission: rule.permission });
-      if (opts.limiter && !opts.limiter.hit('approval:' + user.id, now))
-        throw new AppError(429, 'Muitas tentativas; aguarde um minuto');
-      const approver = verifyPassword(db, approval.username, approval.password);
-      if (!approver || approver.id === user.id || !can(approver, rule.permission))
-        throw new AppError(403, 'Aprovação recusada: credencial inválida ou sem permissão', { approval: true });
-      approvedBy = approver;
+      if (typeof approval.request === 'string') approvedBy = useApproval(db, { id: approval.request, action: def.action, hash, userId: user.id, permission: rule.permission }, now);
+      else {
+        if (opts.limiter && !opts.limiter.hit('approval:' + user.id, now))
+          throw new AppError(429, 'Muitas tentativas; aguarde um minuto');
+        const approver = verifyPassword(db, approval.username, approval.password);
+        if (!approver || approver.id === user.id || !can(approver, rule.permission))
+          throw new AppError(403, 'Aprovação recusada: credencial inválida ou sem permissão', { approval: true });
+        approvedBy = approver;
+      }
     }
     const result = def.run({ ...base, approvedBy }, data) ?? null;
     audit(db, {
