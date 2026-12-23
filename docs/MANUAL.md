@@ -30,6 +30,27 @@
 - Cancelar a venda de uma OS reabre a cobrança. As peças continuam com o cliente até você receber de volta.
 - **Celular do dono:** em Gestão > Configurações > App do dono, informe o endereço e o código gerados no app. A venda aparece no celular em até 1 minuto. Sem internet, a loja continua e o envio segue depois. O dono também pode agendar uma OS pelo celular: a mudança entra em até 1 minuto e fica na auditoria como **App do dono**. Se a loja já tiver mudado a mesma OS, vale o que está na loja e o dono é avisado.
 
+- **Técnico no celular:** com o app do dono ligado, a OS autorizada chega ao técnico em até 1 minuto, sem custo nem valor das peças. Use em Técnico o mesmo nome do acesso dele no app. O que ele faz (chegada, fotos, assinatura, peças usadas) volta sozinho, mesmo que ele tenha trabalhado sem internet.
+- **Conferir atendimento:** quando o técnico conclui, a OS pede conferência. Conte as peças que voltaram, diga o que é cada peça usada além da OS e só então conclua. É aqui que estoque e valor mudam.
+- **Pagamento na rua:** ligue em Configurações > Autorização de serviços. O valor aparece na OS e só entra no seu caixa quando você toca em **Recebi o valor**.
+- **Agenda:** semana por técnico, com aviso de horários que se chocam.
+- **Garantia:** informe os dias no cadastro do produto ou serviço. O prazo conta da conclusão. Em **Garantias**, busque pelo cliente ou número de série e abra um atendimento sem cobrança.
+- **Contratos** (Gestão): cobrança mensal em Contas a receber, 30 dias antes, e visita na agenda, 14 dias antes.
+- As fotos das OS ficam na pasta `fotos-os`, ao lado do banco. O backup do sistema não leva essa pasta: copie junto.
+
+## Nota fiscal
+Funciona com NFC-e e NF-e (produto) e NFS-e pelo padrão nacional (serviço). Tudo começa em **modo de teste**, sem valor fiscal.
+1. **Gestão > Notas fiscais > Configuração:** envie o certificado A1, preencha os dados da empresa e escolha os tipos de nota. Se a loja já emitia em outro sistema, informe o próximo número ou use outra série.
+2. **Impostos dos produtos:** crie os perfis com os códigos passados pela contabilidade e aplique aos produtos, com o NCM. Sem isso a nota não sai.
+3. **Emitir:** ao finalizar a venda, o caixa oferece a nota. Produto e serviço na mesma venda viram duas notas. Para uma venda antiga, use Vendas / estorno.
+4. **Conferir com a contabilidade** pelo menos uma nota de teste de cada tipo e só então **Ligar emissão real**.
+- **Aguardando resposta:** o governo não respondeu. O sistema pergunta sozinho e nunca emite de novo por conta própria.
+- **Recusada:** abra a nota, veja o motivo, ajuste o cadastro e toque em **Corrigir e enviar**. O número é o mesmo. Se desistir da nota, use **Desistir deste número**.
+- **Emitida sem internet** (NFC-e, se ligada): entregue ao cliente normalmente. O envio acontece quando a internet voltar; não desligue o PC por dias.
+- **Cancelar:** dentro do prazo do governo. Venda com nota só pode ser cancelada depois da nota.
+- **Todo mês:** Baixar XML do mês e mandar à contabilidade. Os XML entram no backup; o certificado não.
+- **Ainda não faz:** nota de devolução, venda para outro estado, ICMS-ST a recolher, carta de correção e os campos próprios do Simples na reforma tributária (previstos para 2027).
+
 ## Gestão
 - Produtos: CSV, EAN, categorias, variantes como produtos filhos, preço e custo; impressão de etiquetas.
 - Estoque: entrada, ajuste, perda, lotes e validade. Compras: fornecedores, pedido e recebimento. Financeiro: contas, recorrências, conciliação OFX e DRE gerencial.
@@ -43,4 +64,4 @@
 - Dados: %APPDATA%/MarketPDV/dados. Nunca apague a pasta para reinstalar. Faça backup externo antes de manutenção.
 
 ## Suporte e limites
-Veja [homologação](HOMOLOGACAO-P5-P11.md). Não emite NF-e/NFC-e/SAT. Não há certificação metrológica ou homologação universal de TEF. Equipamentos e provedores precisam de ensaio real. Nunca envie senhas, tokens ou chave privada por mensagens de suporte.
+Veja [homologação](HOMOLOGACAO-P5-P11.md). A nota fiscal só vale depois de testada com o certificado da empresa e conferida pela contabilidade. Não há certificação metrológica ou homologação universal de TEF. Equipamentos e provedores precisam de ensaio real. Nunca envie senhas, tokens ou chave privada por mensagens de suporte.
