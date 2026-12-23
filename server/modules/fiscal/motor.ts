@@ -60,7 +60,7 @@ function run(ponte: string, lib: string, calls: Call[], cwd: string, timeout: nu
 
 const tag = (xml: string, name: string) => new RegExp(`<(?:\\w+:)?${name}(?:\\s[^>]*)?>([^<]*)</`).exec(xml)?.[1]?.trim() ?? '';
 const block = (xml: string, name: string) => new RegExp(`<(?:\\w+:)?${name}[\\s>][\\s\\S]*?</(?:\\w+:)?${name}>`).exec(xml)?.[0] ?? '';
-const clean = (s: string) => s.replace(/\\"/g, '"').replace(/\\[nr]|[\u0000-\u001f]+/g, ' ').replace(/\{http:[^}]*\}/g, '').replace(/\s+/g, ' ').trim().slice(0, 600);
+const clean = (s: string) => s.replace(/\\"/g, '"').replace(/\\[nr]|[\u0000-\u001f]+/g, ' ').replace(/\{http:[^}]*\}/g, '').replace(/Rejei[cç][aã]o: */gi, '').replace(/\s+/g, ' ').trim().slice(0, 600);
 /** Campos soltos em qualquer nível da resposta. */
 function walk(v: unknown, seen: Record<string, string>[] = []): Record<string, string>[] {
   if (v && typeof v === 'object') { const flat: Record<string, string> = {}; for (const [k, x] of Object.entries(v)) if (x && typeof x === 'object') walk(x, seen); else flat[k.toLowerCase()] = String(x ?? ''); seen.unshift(flat); }

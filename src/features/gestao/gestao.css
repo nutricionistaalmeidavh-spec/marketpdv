@@ -1,6 +1,7 @@
 /* Gestão (P2). Usa os tokens de src/styles.css. */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.app.gestao { grid-template-rows: auto 1fr; }
+.app.gestao { grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); }
+.app.gestao .mainnav { min-width: 0; overflow-x: auto; }
 .g-main { overflow: auto; padding: 14px 16px 32px; display: flex; flex-direction: column; gap: 12px; }
 /* Sem isto as seções encolhem e se sobrepõem quando a tela tem mais conteúdo que altura. */
 .g-main > * { flex-shrink: 0; }

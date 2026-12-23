@@ -10,7 +10,8 @@ import { executeCommand } from '../../server/commands.ts';
 import { setEngine } from '../../server/modules/fiscal/runtime.ts';
 import { createFiscalQueue } from '../../server/modules/fiscal/fila.ts';
 import { NoteError, type Engine, type Outcome } from '../../server/modules/fiscal/motor.ts';
-import { getDoc, readFile, setupBlockers } from '../../server/modules/fiscal/repo.ts';
+import { danfeBytes } from '../../server/modules/fiscal/danfe.ts';
+import { getDoc, getJob, readFile, setupBlockers } from '../../server/modules/fiscal/repo.ts';
 import { dpsId, goodsIni, serviceIni, type NoteRef } from '../../server/modules/fiscal/nota.ts';
 import { zip } from '../../server/modules/fiscal/zip.ts';
 import { cnpjValid, planNotes, validateProfile, type TaxProfile } from '../../src/features/fiscal/fiscal.ts';
@@ -115,6 +116,13 @@ test('cadastro fiscal recusa o que não sabe montar', (t) => {
   assert.throws(() => s.run('fiscal.issue', { saleId: s.sell([['cam', 1, 18990], ['novo', 1, 500]]), parts: [{ part: 'produtos', kind: 'nfce' }] }), /Sem cadastro/);
   assert.throws(() => s.run('fiscal.issue', { saleId: s.sell([['cam', 1, 18990]]), parts: [{ part: 'produtos', kind: 'nfe' }] }), /exige o CPF ou CNPJ/);
   assert.throws(() => s.run('fiscal.settings', { issuer: { ...issuer, crt: '3' }, kinds: { nfce: true }, series: { nfce: 1, nfe: 1, nfse: 1 } }), /regime/);
+});
+test('NFC-e no papel tem chave, consulta e QR Code, uma vez por clique', async (t) => {
+  const s = shop(t); s.setup(); const { docs: [d] } = s.run('fiscal.issue', { saleId: s.sell([['cam', 1, 18990]]), parts: [{ part: 'produtos', kind: 'nfce' }] }); await s.queue.tick();
+  assert.throws(() => s.run('fiscal.print', { id: d.id }), /Nenhuma impressora/);
+  const j = { ...getJob(s.db, d.id)!, key: '3'.repeat(44) }, qr = 'https://exemplo.sp.gov.br/qrcode?p=' + '3'.repeat(44) + '|3|2';
+  const text = Buffer.from(danfeBytes(j, `<qrCode><![CDATA[${qr}]]></qrCode><urlChave>https://exemplo.sp.gov.br/consulta</urlChave>`, '80mm')).toString('latin1');
+  for (const x of ['3333 3333', 'exemplo.sp.gov.br/consulta', '\x1d(k', qr, 'SEM VALOR FISCAL', 'CNPJ 11.222.333/0001-81', 'VALOR A PAGAR']) assert.ok(text.includes(x), x);
 });
 test('texto da venda não vira campo da nota e o zip abre', (t) => {
   const s = shop(t); s.setup(); s.run('product.save', { id: 'mal', code: 'mal', eans: [], name: 'Cabo\nvNF=1', detail: '', category: 'cftv', price: 500, cost: 1, unit: 'un', minStock: 0, active: true }); s.run('stock.receive', { sku: 'mal', qty: 5000, unitCost: 1 }); s.run('fiscal.products', { profileId: 'rev', items: [{ productId: 'mal', ncm: '85444900' }] });

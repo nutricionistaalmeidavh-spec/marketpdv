@@ -1,3 +1,4 @@
+import { Emitir } from './features/fiscal/Emitir.tsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banknote, Bell, ChartNoAxesColumn, Check, ChevronDown, CreditCard,
@@ -171,6 +172,9 @@ export default function App() {
   const [modal, setModal] = useState<ModalKind>(null);
   const [weigh,setWeigh]=useState<Product|null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const soldId = useRef<string | null>(null), [noteSale, setNoteSale] = useState<string | null>(null);
+  /** Oferece a nota só quando a loja já pode emitir. Se a consulta falhar, a venda segue normal. */
+  const offerNote = (id: string) => { void api.get<{ settings: { ask: boolean }; blockers: string[] }>('/api/fiscal').then((f) => { if (f.settings.ask && !f.blockers.length) setNoteSale(id); }, () => {}); };
   const [discountMode, setDiscountMode] = useState<'value' | 'percent'>(
     sale.discount.kind === 'percent' ? 'percent' : 'value',
   );
@@ -361,7 +365,7 @@ export default function App() {
       return p ? [{ productId: p.id, ean: p.ean || null, name: `${p.name} ${p.detail}`.trim(), unitPrice: p.price, qty: Math.round(l.qty * 1000) }] : [];
     });
     try {
-      const r = await command<{ number: number }>(
+      const r = await command<{ id: string; number: number }>(
         'sale.finalize',
         {
           customer: sale.customer,
@@ -375,6 +379,7 @@ export default function App() {
         },
         saleCommandId.current.id,
       );
+      soldId.current = r.id;
       return r.number;
     } catch (e) {
       if (e instanceof ApiError && e.needsApproval && !approval) {
@@ -431,6 +436,7 @@ export default function App() {
       `Venda ${saleNo(number)} finalizada` +
         (r.change > 0 ? `. Troco: ${formatBRL(r.change)}` : ''),
     );
+    if (session.online && soldId.current) offerNote(soldId.current);
     return true;
     } finally {finalizing.current=false;}
   }
@@ -438,7 +444,7 @@ export default function App() {
   // Atalhos de teclado do caixa.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (modal !== null) return;
+      if (modal !== null || noteSale) return;
       const map: Record<string, () => void> = {
         F1: () => setModal('shortcuts'),
         F2: () => searchRef.current?.focus(),
@@ -620,6 +626,7 @@ export default function App() {
       {toast && <div className="toast" role="status">{toast}</div>}
 
       {weigh&&<WeightDialog product={weigh} onClose={()=>setWeigh(null)} onAdd={q=>{addTracked(weigh.id,q);setWeigh(null);focusScanner();}}/>}
+      {noteSale && <Emitir saleId={noteSale} onClose={() => { setNoteSale(null); focusScanner(); }} />}
       {modal === 'pay' && (
         <PaymentDialog
           checkoutId={checkoutId}

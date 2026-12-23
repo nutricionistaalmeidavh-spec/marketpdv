@@ -4,8 +4,10 @@ import { setSetting, type Db } from '../db.ts';
 import { check, ruleError } from '../errors.ts';
 import { localDate, RuleError } from '../../src/features/shared/rules.ts';
 import { KIND_LABEL, KINDS, OFFLINE_UFS, reasonOk, validateIssuer, validateProductTax, validateProfile, type FiscalKind, type FiscalSettings } from '../../src/features/fiscal/fiscal.ts';
-import { createNotes, fiscalSettings, getDoc, listProfiles, logEvent, retryNote, saveSettings, setDoc, setNextNumber, setupBlockers } from '../modules/fiscal/repo.ts';
+import { createNotes, fiscalSettings, getDoc, getJob, listProfiles, logEvent, readFile, retryNote, saveSettings, setDoc, setNextNumber, setupBlockers } from '../modules/fiscal/repo.ts';
 import { fiscalEngine } from '../modules/fiscal/runtime.ts';
+import { danfeBytes } from '../modules/fiscal/danfe.ts';
+import { enqueueBytes } from '../modules/peripherals/runtime.ts';
 import { installPfx } from '../modules/fiscal/certificado.ts';
 import { loadCatalog } from '../modules/p1/repo.ts';
 
@@ -120,4 +122,14 @@ registerCommand({
     return getDoc(db, d.id)!;
   },
   entity: (_d, r) => noteName(r), auditDetail: (d) => ({ motivo: d.reason }),
+});
+registerCommand({
+  action: 'fiscal.print', permission: 'sale', parse: idOf,
+  run: ({ db, now, commandId }, id) => {
+    const j = getJob(db, id), xml = j && (readFile(db, id, 'autorizado') ?? (j.offline ? readFile(db, id, 'assinado') : null));
+    check(j && xml && j.kind === 'nfce', 'Só a NFC-e autorizada sai na impressora de cupom'); check(j.status !== 'cancelada', 'Esta nota foi cancelada');
+    check(enqueueBytes(db, `danfe:${commandId}`, (p) => danfeBytes(j, xml, p.paper), now), 'Nenhuma impressora de cupom ativa. Salve o PDF');
+    return { kind: j.kind, number: j.number };
+  },
+  entity: (_d, r) => noteName(r),
 });
