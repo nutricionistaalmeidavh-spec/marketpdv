@@ -38,7 +38,8 @@ export function Review({ order: o, orders, catalog, byId, onBack }: { order: Ser
   const [by, setBy] = useState(o.customer), [how, setHow] = useState<AuthHow>('telefone'), [exception, setException] = useState(false);
   const leftovers = states.map((s) => ({ sku: s.sku, qty: milli(back[s.sku] ?? '0') || 0 })).filter((i) => i.qty > 0), extras = f.extras.filter((x) => !skip[x.id]);
   const free = o.coverage === 'garantia', price = (id: string) => (free ? 0 : o.items.find((i) => i.productId === id)?.price ?? byId.get(id)?.price ?? 0);
-  const total = o.items.reduce((n, i) => n + lineValue(i.price, i.qty - (leftovers.find((l) => l.sku === i.productId)?.qty ?? 0)), 0) + extras.reduce((n, x) => n + lineValue(price(picked[x.id]), x.qty), 0);
+  // O desconto combinado continua valendo, como no servidor.
+  const total = Math.max(0, o.items.reduce((n, i) => n + lineValue(i.price, i.qty - (leftovers.find((l) => l.sku === i.productId)?.qty ?? 0)), 0) + extras.reduce((n, x) => n + lineValue(price(picked[x.id]), x.qty), 0) - o.discount);
   const raised = !!o.auth && total > o.auth.total, over = states.some((s) => (milli(back[s.sku] ?? '0') || 0) > s.out), stocked = catalog.filter((p) => !p.service);
   return <StepModal title={`Conferir OS ${o.number}`} orders={orders} onBack={onBack} action={raised ? 'Autorizar e concluir' : 'Conferir e concluir'} disabled={over || extras.some((x) => !picked[x.id]) || (raised && !by.trim())}
     onSubmit={() => void orders.run('order.review', { id: o.id, leftovers, extras: extras.map((x) => ({ id: x.id, productId: picked[x.id], qty: x.qty })), authorization: raised ? { by, how, exception } : null }).then((r) => r && onBack())}>
