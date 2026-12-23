@@ -3,9 +3,10 @@ import { registerCommand, type CommandContext } from '../commands.ts';
 import { getSetting, nextNumber, setSetting, type Db } from '../db.ts';
 import { check, ruleError } from '../errors.ts';
 import { can } from '../permissions.ts';
-import { isInt, localDate, RuleError } from '../../src/features/shared/rules.ts';
+import { addDays, isInt, localDate, RuleError } from '../../src/features/shared/rules.ts';
 import { DEFAULT_STORE, validateStore, type StoreProfile } from '../../src/features/edicao/edicao.ts';
-import { orderTotal, partStates, qtyText, requiredToAuthorize, validateAuthorization, validateLines, validateOrder, validateRules, type Authorization, type OrderItem, type ServiceOrder } from '../../src/features/servicos/ordens.ts';
+import { orderTotal, partStates, qtyText, pendingReceipts, requiredToAuthorize, validateAuthorization, validateLines, validateOrder, validateRules, validateSerials, type Authorization, type Coverage, type OrderItem, type ServiceOrder } from '../../src/features/servicos/ordens.ts';
+import { hasWarranty } from '../modules/servicos/garantia.ts';
 import { getOrder, mustOrder, orderRules, reservedBySku, restockFromOrder, shelfQty } from '../modules/servicos/repo.ts';
 import { loadCashBook, loadCatalog, loadStockSnapshot, saveCashBook, saveStock } from '../modules/p1/repo.ts';
 import { recordReceipt, recordRefund } from '../../src/features/cash/shift.ts';
@@ -63,14 +64,16 @@ function shortages(db: Db, o: ServiceOrder) {
 }
 
 /** Itens com o preço combinado: o que já estava autorizado mantém o preço; o resto usa o do catálogo. */
-function priced(db: Db, items: { productId: string; qty: number }[], old: ServiceOrder | null): OrderItem[] {
+function priced(db: Db, items: { productId: string; qty: number }[], old: ServiceOrder | null, coverage: Coverage = old?.coverage ?? ''): OrderItem[] {
   const catalog = new Map(loadCatalog(db, items.map((i) => i.productId)).map((p) => [p.id, p]));
   const kept = new Map(old && old.status !== 'orcamento' ? old.items.map((i) => [i.productId, i.price]) : []);
   return items.map((i) => {
     const p = catalog.get(i.productId);
     check(p && (p.active || kept.has(i.productId)), 'Produto ou serviço inexistente ou inativo');
     check(p.unit === 'kg' || i.qty % 1000 === 0, `Quantidade fracionária inválida para ${p.name}`);
-    return { productId: i.productId, qty: i.qty, price: kept.get(i.productId) ?? p.price };
+    // Garantia não cobra nada; contrato cobre a mão de obra, e a peça é cobrada.
+    const free = coverage === 'garantia' || (coverage === 'contrato' && p.service);
+    return { productId: i.productId, qty: i.qty, price: free ? 0 : kept.get(i.productId) ?? p.price };
   });
 }
 /** Uma OS autorizada só muda de valor para cima com nova autorização. */
@@ -82,25 +85,27 @@ registerCommand({
   parse: (v) => rules(() => validateOrder(v)),
   approval: ({ db, user }, d) => {
     const old = getOrder(db, d.id);
-    if (!old) return null;
+    if (!old) return d.warrantyOf && !hasWarranty(db, d.warrantyOf, localDate(Date.now())) && !can(user, 'discount') ? { reason: 'A garantia dessa OS já venceu. Atender sem cobrar precisa do gerente', permission: 'discount' } : null;
     const total = rules(() => orderTotal(priced(db, d.items, old)));
     return raises(old, total) ? depositApproval({ db, user }, total, old.paid, d.authorization) : null;
   },
   run: ({ db, user, now }, d) => {
     const old = getOrder(db, d.id);
     if (old) mustOrder(db, d.id, 'orcamento', 'autorizada', 'execucao');
-    const items = priced(db, d.items, old), total = rules(() => orderTotal(items));
+    const origin = !old && d.warrantyOf ? mustOrder(db, d.warrantyOf, 'concluida', 'faturada') : null, coverage: Coverage = old?.coverage ?? (origin ? 'garantia' : '');
+    const items = priced(db, d.items, old, coverage), total = rules(() => orderTotal(items));
     if (old && old.status !== 'orcamento') {
-      check(items.length, 'A OS autorizada precisa ter ao menos um item');
+      check(items.length || coverage, 'A OS autorizada precisa ter ao menos um item');
       const { catalog, states } = partsOf(db, old);
       for (const s of states) check((items.find((i) => i.productId === s.sku)?.qty ?? 0) >= s.out, `${catalog.get(s.sku)?.name}: ${qtyText(s.out)} já saiu do estoque. Registre a devolução antes de diminuir`);
       if (raises(old, total)) check(d.authorization, `O valor passou de ${formatBRL(old.auth!.total)} para ${formatBRL(total)}. Registre a nova autorização do cliente`);
     }
     db.prepare(
-      `INSERT INTO service_orders(id,number,kind,status,customer,phone,address,equipment,technician,description,scheduled_at,items,total,created_by,created_at,updated_at) VALUES(?,?,?,'orcamento',?,?,?,?,?,?,?,?,?,?,?,?)
+      `INSERT INTO service_orders(id,number,kind,status,customer,phone,address,equipment,technician,description,scheduled_at,items,total,field_type,coverage,coverage_ref,created_by,created_at,updated_at) VALUES(?,?,?,'orcamento',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,customer=excluded.customer,phone=excluded.phone,address=excluded.address,equipment=excluded.equipment,technician=excluded.technician,
-       description=excluded.description,scheduled_at=excluded.scheduled_at,items=excluded.items,total=excluded.total,updated_at=excluded.updated_at`,
-    ).run(d.id, old?.number ?? nextNumber(db, 'service_order'), d.kind, d.customer, d.phone, d.address, d.equipment, d.technician, d.description, d.scheduledAt, JSON.stringify(items), total, user.id, now, now);
+       description=excluded.description,scheduled_at=excluded.scheduled_at,items=excluded.items,total=excluded.total,field_type=excluded.field_type,updated_at=excluded.updated_at`,
+    ).run(d.id, old?.number ?? nextNumber(db, 'service_order'), d.kind, d.customer, d.phone, d.address, d.equipment, d.technician, d.description, d.scheduledAt, JSON.stringify(items), total, d.fieldType, coverage, origin?.id ?? null, user.id, now, now);
+    if (origin) { setAuth(db, d.id, { by: `Garantia da OS ${origin.number}`, how: 'garantia', exception: false }, user.id, 0, now); touch(db, d.id, now, 'autorizada'); }
     if (raises(old, total)) { missingDeposit(db, total, old!.paid, d.authorization); setAuth(db, d.id, d.authorization!, user.id, total, now); }
     // Item retirado do pedido não pode continuar separado.
     for (const p of old?.parts ?? []) { const left = Math.max(0, (items.find((i) => i.productId === p.sku)?.qty ?? 0) - (p.taken - p.returned)); if (p.separated > left) db.prepare('UPDATE service_order_parts SET separated = ? WHERE order_id = ? AND sku = ?').run(left, d.id, p.sku); }
@@ -132,8 +137,44 @@ registerCommand({
 const parseParts = (v: unknown) => rules(() => validateLines(obj(v).items, 'sku').map((i) => ({ sku: i.key, qty: i.qty })));
 const person = (v: unknown) => { const s = typeof v === 'string' ? v.trim() : ''; check(s && s.length <= 80, 'Informe quem está com as peças'); return s; };
 const ensurePart = (db: Db, id: string, sku: string) => db.prepare('INSERT INTO service_order_parts(order_id,sku) VALUES(?,?) ON CONFLICT DO NOTHING').run(id, sku);
-const logMove = (c: CommandContext, id: string, kind: 'saida' | 'volta', who: string, items: { sku: string; qty: number }[]) =>
-  c.db.prepare('INSERT INTO service_order_moves(id,order_id,kind,person,items,user_id,user_name,at) VALUES(?,?,?,?,?,?,?,?)').run(c.commandId, id, kind, who, JSON.stringify(items), c.user.id, c.user.name, c.now);
+const logMove = (c: CommandContext, id: string, kind: 'saida' | 'volta', who: string, items: { sku: string; qty: number }[], tag = '') =>
+  c.db.prepare('INSERT INTO service_order_moves(id,order_id,kind,person,items,user_id,user_name,at) VALUES(?,?,?,?,?,?,?,?)').run(c.commandId + tag, id, kind, who, JSON.stringify(items), c.user.id, c.user.name, c.now);
+
+type Line = { sku: string; qty: number };
+/** Saída do estoque com o técnico. Devolve o que ficou com saldo negativo. */
+function deliver(c: CommandContext, o: ServiceOrder, to: string, items: Line[], tag = '') {
+  const { db, now, user } = c, { catalog, states } = partsOf(db, o), before = loadStockSnapshot(db, items.map((i) => i.sku)), short: { sku: string; name: string; qty: number }[] = [];
+  let book = before;
+  for (const i of items) {
+    const s = states.find((x) => x.sku === i.sku), name = catalog.get(i.sku)?.name ?? i.sku;
+    check(s, 'Esta peça não faz parte da OS');
+    check(i.qty <= s.left, `${name}: faltam só ${qtyText(s.left)} para entregar. Para levar mais, aumente o item na OS`);
+    const r = rules(() => issue(book, { id: `${c.commandId}${tag}:${i.sku}`, sku: i.sku, qty: i.qty, kind: 'saida', reason: `OS ${o.number}: retirada por ${to}`, ref: 'os:' + o.id }, localDate(now), now));
+    book = r.book;
+    if (r.shortage) short.push({ sku: i.sku, name, qty: r.shortage });
+    ensurePart(db, o.id, i.sku);
+    db.prepare('UPDATE service_order_parts SET taken = taken + ?, separated = MAX(0, separated - ?) WHERE order_id = ? AND sku = ?').run(i.qty, i.qty, o.id, i.sku);
+  }
+  saveStock(db, before, book, user.id);
+  logMove(c, o.id, 'saida', to, items, tag);
+  touch(db, o.id, now, 'execucao');
+  return short;
+}
+/** Volta ao estoque. `leftover`: não foi usada e sai também da OS e do valor. */
+function giveBack(c: CommandContext, o: ServiceOrder, from: string, items: Line[], leftover: boolean, tag = '') {
+  const { db, now, user } = c, { catalog, states } = partsOf(db, o);
+  for (const i of items) {
+    const s = states.find((x) => x.sku === i.sku);
+    check(s && i.qty <= s.out, `${catalog.get(i.sku)?.name ?? 'Peça'}: só ${qtyText(s?.out ?? 0)} saiu nesta OS`);
+    restockFromOrder(db, { orderId: o.id, sku: i.sku, qty: i.qty, id: c.commandId + tag, reason: `OS ${o.number}: devolvido por ${from}`, now, userId: user.id });
+  }
+  if (leftover && o.status !== 'cancelada') {
+    const rest = o.items.flatMap((i) => { const back = items.find((x) => x.sku === i.productId)?.qty ?? 0; return i.qty > back ? [{ ...i, qty: i.qty - back }] : []; });
+    db.prepare('UPDATE service_orders SET items = ?, total = ? WHERE id = ?').run(JSON.stringify(rest), orderTotal(rest), o.id);
+  }
+  logMove(c, o.id, 'volta', from, items, tag);
+  touch(db, o.id, now);
+}
 
 /** Marca o que já foi separado (valor total por peça; zero desfaz). */
 registerCommand({
@@ -167,23 +208,8 @@ registerCommand({
   permission: 'picking',
   parse: (v) => { const d = { id: orderId(v), to: person(obj(v).to), items: parseParts(v) }; check(d.items.length, 'Selecione as peças'); return d; },
   run: (c, d) => {
-    const { db, now, user } = c, o = mustOrder(db, d.id, 'autorizada', 'execucao'), { catalog, states } = partsOf(db, o);
-    const before = loadStockSnapshot(db, d.items.map((i) => i.sku)), short: { sku: string; name: string; qty: number }[] = [];
-    let book = before;
-    for (const i of d.items) {
-      const s = states.find((x) => x.sku === i.sku), name = catalog.get(i.sku)?.name ?? i.sku;
-      check(s, 'Esta peça não faz parte da OS');
-      check(i.qty <= s.left, `${name}: faltam só ${qtyText(s.left)} para entregar. Para levar mais, aumente o item na OS`);
-      const r = rules(() => issue(book, { id: `${c.commandId}:${i.sku}`, sku: i.sku, qty: i.qty, kind: 'saida', reason: `OS ${o.number}: retirada por ${d.to}`, ref: 'os:' + o.id }, localDate(now), now));
-      book = r.book;
-      if (r.shortage) short.push({ sku: i.sku, name, qty: r.shortage });
-      ensurePart(db, o.id, i.sku);
-      db.prepare('UPDATE service_order_parts SET taken = taken + ?, separated = MAX(0, separated - ?) WHERE order_id = ? AND sku = ?').run(i.qty, i.qty, o.id, i.sku);
-    }
-    saveStock(db, before, book, user.id);
-    logMove(c, o.id, 'saida', d.to, d.items);
-    touch(db, o.id, now, 'execucao');
-    return { number: o.number, shortages: short };
+    const o = mustOrder(c.db, d.id, 'autorizada', 'execucao'), shortages = deliver(c, o, d.to, d.items);
+    return { number: o.number, shortages };
   },
   entity: osEntity,
   auditDetail: (d) => ({ para: d.to, items: d.items }),
@@ -195,18 +221,8 @@ registerCommand({
   permission: 'picking',
   parse: (v) => { const d = { id: orderId(v), from: person(obj(v).from), leftover: obj(v).leftover === true, items: parseParts(v) }; check(d.items.length, 'Selecione as peças'); return d; },
   run: (c, d) => {
-    const { db, now, user } = c, o = mustOrder(db, d.id, 'autorizada', 'execucao', 'cancelada'), { catalog, states } = partsOf(db, o);
-    for (const i of d.items) {
-      const s = states.find((x) => x.sku === i.sku);
-      check(s && i.qty <= s.out, `${catalog.get(i.sku)?.name ?? 'Peça'}: só ${qtyText(s?.out ?? 0)} saiu nesta OS`);
-      restockFromOrder(db, { orderId: o.id, sku: i.sku, qty: i.qty, id: c.commandId, reason: `OS ${o.number}: devolvido por ${d.from}`, now, userId: user.id });
-    }
-    if (d.leftover && o.status !== 'cancelada') {
-      const items = o.items.flatMap((i) => { const back = d.items.find((x) => x.sku === i.productId)?.qty ?? 0; return i.qty > back ? [{ ...i, qty: i.qty - back }] : []; });
-      db.prepare('UPDATE service_orders SET items = ?, total = ? WHERE id = ?').run(JSON.stringify(items), orderTotal(items), o.id);
-    }
-    logMove(c, o.id, 'volta', d.from, d.items);
-    touch(db, o.id, now);
+    const o = mustOrder(c.db, d.id, 'autorizada', 'execucao', 'cancelada');
+    giveBack(c, o, d.from, d.items, d.leftover);
     return { number: o.number };
   },
   entity: osEntity,
@@ -219,22 +235,139 @@ registerCommand({
   permission: 'sale',
   parse: (v) => ({ id: orderId(v) }),
   run: ({ db, now }, d) => {
-    const o = mustOrder(db, d.id, 'autorizada', 'execucao'), { catalog, states } = partsOf(db, o);
-    check(o.items.length, 'Inclua peças ou serviços antes de concluir');
-    const waiting = states.filter((s) => s.left > 0).map((s) => `${qtyText(s.left)} de ${catalog.get(s.sku)?.name}`);
-    check(!waiting.length, `Falta retirar do estoque: ${waiting.join(', ')}. Se não foi usado, tire o item da OS`);
-    check(o.paid <= o.total, `O cliente já pagou ${formatBRL(o.paid - o.total)} a mais. Devolva a diferença antes de concluir`);
-    touch(db, o.id, now, 'concluida');
-    return { number: o.number };
+    const o = mustOrder(db, d.id, 'autorizada', 'execucao');
+    check(!o.field?.toReview, 'Confira antes o que o técnico informou no celular');
+    return { number: o.number, status: finish(db, o, now) };
   },
   entity: osEntity,
 });
+/** Fecha o serviço, dá a garantia e, quando não há nada a cobrar, encerra a OS. */
+function finish(db: Db, o: ServiceOrder, now: number): 'concluida' | 'faturada' {
+  const { catalog, states } = partsOf(db, o);
+  check(o.items.length || o.coverage, 'Inclua peças ou serviços antes de concluir');
+  const waiting = states.filter((s) => s.left > 0).map((s) => `${qtyText(s.left)} de ${catalog.get(s.sku)?.name}`);
+  check(!waiting.length, `Falta retirar do estoque: ${waiting.join(', ')}. Se não foi usado, tire o item da OS`);
+  check(o.paid <= o.total, `O cliente já pagou ${formatBRL(o.paid - o.total)} a mais. Devolva a diferença antes de concluir`);
+  const free = !!o.coverage && o.total === 0, status = free ? 'faturada' : 'concluida';
+  check(!free || !pendingReceipts(o).length, 'Confira antes o dinheiro que o técnico recebeu');
+  if (o.coverage !== 'garantia') for (const i of o.items) { const days = catalog.get(i.productId)?.warrantyDays ?? 0; if (days) db.prepare('INSERT OR REPLACE INTO service_order_warranties(order_id,sku,days,until) VALUES(?,?,?,?)').run(o.id, i.productId, days, addDays(localDate(now), days)); }
+  db.prepare('UPDATE service_orders SET completed_at = ? WHERE id = ?').run(now, o.id);
+  touch(db, o.id, now, status);
+  return status;
+}
 registerCommand({
   action: 'order.reopen',
   permission: 'sale',
   parse: (v) => ({ id: orderId(v) }),
-  run: ({ db, now }, d) => { const o = mustOrder(db, d.id, 'concluida'); touch(db, o.id, now, 'execucao'); return { number: o.number }; },
+  run: ({ db, now }, d) => {
+    const o = mustOrder(db, d.id, 'concluida', 'faturada');
+    check(o.status === 'concluida' || !o.saleId, `A OS ${o.number} já foi cobrada. Cancele a venda antes de reabrir`);
+    db.prepare('DELETE FROM service_order_warranties WHERE order_id = ?').run(o.id);
+    // Se o técnico já tinha concluído, o atendimento volta para o celular dele.
+    db.prepare('UPDATE service_orders SET completed_at = NULL, field_round = field_round + ? WHERE id = ?').run(o.field?.status === 'concluida' ? 1 : 0, o.id);
+    touch(db, o.id, now, 'execucao');
+    return { number: o.number };
+  },
   entity: osEntity,
+});
+
+/** Confere de uma vez o que veio do celular: sobras voltam ao estoque, peças a mais entram na OS e o serviço é concluído. */
+registerCommand({
+  action: 'order.review',
+  permission: 'picking',
+  parse: (v) => {
+    const d = obj(v), extras = Array.isArray(d.extras) ? d.extras : [];
+    check(extras.length <= 30, 'Itens inválidos');
+    return {
+      id: orderId(v), leftovers: rules(() => validateLines(d.leftovers, 'sku').map((i) => ({ sku: i.key, qty: i.qty }))),
+      extras: extras.map((r) => { const x = obj(r); check(typeof x.id === 'string' && typeof x.productId === 'string' && isInt(x.qty, 1, 100_000_000), 'Escolha o produto de cada peça a mais'); return { id: x.id, productId: x.productId, qty: x.qty }; }),
+      authorization: d.authorization ? rules(() => validateAuthorization(d.authorization)) : null,
+    };
+  },
+  approval: (ctx, d) => { const p = reviewPlan(ctx.db, d); return p.raised ? depositApproval(ctx, p.total, p.o.paid, d.authorization) : null; },
+  run: (c, d) => {
+    const { db, now, user } = c, p = reviewPlan(db, d), who = p.o.field!.technician || p.o.technician || 'Técnico';
+    if (d.leftovers.length) giveBack(c, p.o, who, d.leftovers, true, ':volta');
+    let shortages: { sku: string; name: string; qty: number }[] = [];
+    if (d.extras.length) {
+      check(can(user, 'sale'), 'Incluir peças na OS precisa de permissão de venda');
+      if (p.raised) { check(d.authorization, `Com as peças a mais o valor passou de ${formatBRL(p.o.auth!.total)} para ${formatBRL(p.total)}. Registre a autorização do cliente`); missingDeposit(db, p.total, p.o.paid, d.authorization); setAuth(db, p.o.id, d.authorization, user.id, p.total, now); }
+      db.prepare('UPDATE service_orders SET items = ?, total = ? WHERE id = ?').run(JSON.stringify(p.items), p.total, p.o.id);
+      shortages = deliver(c, getOrder(db, p.o.id)!, who, p.extras, ':extra');
+    }
+    db.prepare('UPDATE service_order_field SET reviewed_round = ? WHERE order_id = ?').run(p.o.round, p.o.id);
+    const o = getOrder(db, p.o.id)!, left = partsOf(db, o).states.some((s) => s.left > 0);
+    // Peça reservada que ninguém retirou, ou dinheiro a devolver: a OS fica aberta para a loja resolver.
+    const done = !left && o.paid <= o.total && (o.items.length > 0 || !!o.coverage);
+    if (done && !(o.total === 0 && pendingReceipts(o).length)) finish(db, o, now); else touch(db, o.id, now, 'execucao');
+    return { number: o.number, done, shortages };
+  },
+  entity: osEntity,
+  auditDetail: (d) => ({ sobras: d.leftovers, extras: d.extras }),
+});
+function reviewPlan(db: Db, d: { id: string; leftovers: Line[]; extras: { id: string; productId: string; qty: number }[] }) {
+  const o = mustOrder(db, d.id, 'autorizada', 'execucao');
+  check(o.field?.toReview, `A OS ${o.number} não tem atendimento a conferir`);
+  check(new Set(d.extras.map((x) => x.id)).size === d.extras.length && d.extras.every((x) => o.field!.extras.some((y) => y.id === x.id)), 'Peça a mais desconhecida. Abra a conferência de novo');
+  const extra = new Map<string, number>(), back = new Map(d.leftovers.map((l) => [l.sku, l.qty]));
+  for (const x of d.extras) extra.set(x.productId, (extra.get(x.productId) ?? 0) + x.qty);
+  const kept = o.items.flatMap((i) => { const qty = i.qty - (back.get(i.productId) ?? 0) + (extra.get(i.productId) ?? 0); return qty > 0 ? [{ ...i, qty }] : []; });
+  const added = priced(db, [...extra].filter(([k]) => !o.items.some((i) => i.productId === k)).map(([productId, qty]) => ({ productId, qty })), null, o.coverage), items = [...kept, ...added];
+  const catalog = new Map(loadCatalog(db, [...extra.keys()]).map((p) => [p.id, p]));
+  for (const k of extra.keys()) check(catalog.get(k) && !catalog.get(k)!.service, 'Escolha um produto com estoque para a peça a mais');
+  const total = rules(() => orderTotal(items));
+  return { o, items, total, raised: raises(o, total), extras: [...extra].map(([sku, qty]) => ({ sku, qty })) };
+}
+
+/** Dinheiro que o técnico recebeu: só entra no caixa quando alguém da loja confirma. */
+registerCommand({
+  action: 'order.receipt',
+  permission: 'cash',
+  parse: (v) => {
+    const d = obj(v), reason = typeof d.reason === 'string' ? d.reason.trim() : '';
+    check(typeof d.receipt === 'string' && typeof d.accept === 'boolean', 'Recebimento inválido');
+    check(d.accept || (reason.length >= 3 && reason.length <= 300), 'Informe por que o recebimento não confere');
+    return { receipt: d.receipt, accept: d.accept, reason };
+  },
+  run: (c, d) => {
+    const r = c.db.prepare('SELECT order_id, method, amount, accepted, person FROM service_order_receipts WHERE id = ?').get(d.receipt) as { order_id: string; method: Method; amount: number; accepted: number | null; person: string } | undefined;
+    check(r, 'Recebimento não encontrado');
+    check(r.accepted === null, 'Este recebimento já foi conferido');
+    const o = mustOrder(c.db, r.order_id, 'orcamento', 'autorizada', 'execucao', 'concluida');
+    if (d.accept) {
+      const before = loadCashBook(c.db, c.user.id);
+      saveCashBook(c.db, before, rules(() => recordReceipt(before, c.user.id, { id: c.commandId, method: r.method, amount: r.amount, ref: 'os:' + o.id, reason: `OS ${o.number}: recebido por ${r.person}` }, c.now)), c.user.id);
+      pay(c, o.id, 'sinal', r.method, r.amount);
+    }
+    c.db.prepare('UPDATE service_order_receipts SET accepted = ?, reason = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(d.accept ? 1 : 0, d.reason, c.user.id, c.now, d.receipt);
+    touch(c.db, o.id, c.now);
+    return { number: o.number, amount: r.amount };
+  },
+  entity: osEntity,
+  auditDetail: (d, r) => ({ aceito: d.accept, valor: r.amount, ...(d.reason ? { motivo: d.reason } : {}) }),
+});
+
+/** Números de série instalados: a lista enviada substitui a anterior. */
+registerCommand({
+  action: 'order.serials',
+  permission: 'picking',
+  parse: (v) => { const d = obj(v); check(typeof d.sku === 'string', 'Escolha o produto'); return { id: orderId(v), sku: d.sku, serials: rules(() => validateSerials(d.serials)) }; },
+  run: ({ db, now }, d) => {
+    const o = getOrder(db, d.id), item = o?.items.find((i) => i.productId === d.sku);
+    check(o && o.status !== 'cancelada' && item, 'Este produto não está na OS');
+    check(d.serials.length * 1000 <= item.qty, `A OS tem ${qtyText(item.qty)} deste produto. Informe no máximo um número por unidade`);
+    for (const s of d.serials) {
+      const other = db.prepare("SELECT o.number FROM service_order_serials x JOIN service_orders o ON o.id = x.order_id WHERE x.sku = ? AND x.serial = ? AND x.order_id <> ? AND o.status <> 'cancelada' AND o.coverage <> 'garantia'").get(d.sku, s, o.id) as { number: number } | undefined;
+      check(!other || o.coverage === 'garantia', `O número ${s} já está na OS ${other?.number}`);
+    }
+    db.prepare('DELETE FROM service_order_serials WHERE order_id = ? AND sku = ?').run(o.id, d.sku);
+    const put = db.prepare('INSERT INTO service_order_serials(order_id,sku,serial) VALUES(?,?,?)');
+    for (const s of d.serials) put.run(o.id, d.sku, s);
+    db.prepare('UPDATE service_orders SET updated_at = ? WHERE id = ?').run(now, o.id);
+    return { number: o.number };
+  },
+  entity: osEntity,
+  auditDetail: (d) => ({ produto: d.sku, numeros: d.serials }),
 });
 
 const METHODS = ['dinheiro', 'pix', 'credito', 'debito'] as const;
@@ -292,6 +425,7 @@ registerCommand({
   },
   run: ({ db, now }, d) => {
     const o = mustOrder(db, d.id, 'orcamento', 'autorizada', 'execucao', 'concluida');
+    check(!pendingReceipts(o).length, 'Confira antes o dinheiro que o técnico recebeu nesta OS');
     check(!o.paid, `Devolva o sinal de ${formatBRL(o.paid)} antes de cancelar`);
     db.prepare("UPDATE service_orders SET status = 'cancelada', cancel_reason = ?, updated_at = ? WHERE id = ?").run(d.reason, now, d.id);
     db.prepare('UPDATE service_order_parts SET separated = 0 WHERE order_id = ?').run(d.id);

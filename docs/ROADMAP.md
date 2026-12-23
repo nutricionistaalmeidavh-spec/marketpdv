@@ -1,4 +1,4 @@
-# MarketPDV: roadmap final (sem fiscal)
+# MarketPDV: roadmap
 
 PDV local-first para mercado e conveniência. Base de comparação: POSPDV (mesma stack: Node 22, `node:sqlite`, Electron). Onde a coluna "Origem" cita um módulo do POSPDV, a regra é portar a lógica e os testes, adaptando ao front-end React deste repo, e não reescrever do zero.
 
@@ -7,7 +7,7 @@ Convenções:
 - Dinheiro em centavos; quantidade em milésimos (kg, L, un); movimentos imutáveis; um ledger por saldo (estoque, caixa).
 - Cada etapa fecha com testes antes de começar a próxima.
 
-**Fora do escopo:** NF-e, NFC-e, SAT, SEFAZ e certificado fiscal. O cupom é sempre não fiscal; a emissão fiscal fica com uma solução externa.
+**Fiscal:** entrou depois, com o ACBr compilado das fontes abertas (seção Nota fiscal, no fim). SAT ficou de fora.
 
 **Não entra (é de restaurante):** mesas, comandas, cozinha (KDS), app do garçom, delivery, fichas técnicas e cardápio por QR.
 
@@ -140,6 +140,23 @@ As quatro frentes (P0, P1, P2, P3+P4) foram feitas em paralelo e mescladas na ma
 | [x] | App do dono: ligação por código, fila que segue sem internet, vendas, caixa, contas, resultado e estoque |
 | [x] | Pedidos do dono: a loja busca, confere, aplica uma vez e responde. Primeiro uso: agendar OS |
 | [H] | Conferir a separação em celular e leitor reais, pela rede da loja |
-| [ ] | Receber do ArtiSys Campo as OS concluídas. Falta no Campo: peças e valores na OS e uma chave de acesso para o PDV |
-| [ ] | Número de série e garantia por item |
-| [ ] | Emissão fiscal: fora desta etapa |
+| [x] | OS autorizada vai para o celular do técnico sem valores; execução, fotos, assinatura e peças voltam, inclusive feitas sem internet |
+| [x] | Conferência na loja: sobra, peça extra e dinheiro recebido na rua só valem depois de confirmados |
+| [x] | Agenda por técnico, pedido de OS feito pelo técnico |
+| [x] | Número de série, garantia por peça e serviço, atendimento em garantia |
+| [x] | Contrato mensal: cobrança e visita automáticas |
+| [H] | Instalação completa com celular real, em campo |
+
+## Nota fiscal
+
+| | Item |
+|---|---|
+| [x] | Módulo próprio: ACBrLib NFe e NFSe das fontes abertas (LGPL) e uma ponte sem janela, em processo separado (`fiscal/`) |
+| [x] | NFC-e, NF-e e NFS-e nacional; venda mista gera duas notas; perfis de imposto conferidos pela contabilidade |
+| [x] | Fila que consulta antes de reenviar, contingência da NFC-e, cancelamento, inutilização, XML no backup, pacote mensal |
+| [x] | IBS e CBS do regime regular (CST 000) |
+| [x] | Teste por padrão; emissão real exige uma nota autorizada de cada tipo e o nome de quem conferiu |
+| [H] | Autorizar no ambiente de teste do governo com certificado real |
+| [H] | Conferência da contabilidade e emissão real |
+| [ ] | Nota de devolução, venda interestadual, ICMS-ST a recolher, carta de correção |
+| [ ] | IBS e CBS do Simples Nacional (gTribSN), antes da obrigação em 2027 |

@@ -13,4 +13,10 @@ export function enqueueReceipt(db:Db,saleId:string,receipt:ReceiptData,now:numbe
  const result=enqueue(queue(db),p,{id:randomUUID(),key,bytes:receiptBytes(receiptText(receipt,p.paper)),drawer:!copyKey&&p.drawer&&receipt.payments.some(p=>p.label==='dinheiro'&&p.amount>0)?DEFAULT_DRAWER:null},now);
  saveQueue(db,result.queue);return result.job;
 }
+/** Bytes já prontos (nota fiscal). A chave evita imprimir duas vezes no mesmo clique. */
+export function enqueueBytes(db:Db,key:string,build:(p:PrinterProfile)=>Uint8Array,now:number){
+ const p=printers(db).find(p=>p.active);if(!p)return null;
+ if(db.prepare('SELECT 1 FROM print_jobs WHERE key=?').get(key))return key;
+ saveQueue(db,enqueue(queue(db),p,{id:randomUUID(),key,bytes:build(p),drawer:null},now).queue);return key;
+}
 export function makePrintWorker(db:Db){return queueWorker({read:()=>queue(db),write:q=>saveQueue(db,q)},id=>printers(db).find(p=>p.id===id&&p.active),transmit);}

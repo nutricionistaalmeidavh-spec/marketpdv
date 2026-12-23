@@ -8,7 +8,10 @@ on:
 permissions:
   contents: read
 jobs:
+  fiscal:
+    uses: ./.github/workflows/fiscal.yml
   windows:
+    needs: fiscal
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -20,6 +23,10 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - uses: actions/download-artifact@v4
+        with:
+          name: MarketPDV-fiscal-x64
+          path: build-fiscal
       - run: npm run dist:win
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -43,6 +50,9 @@ jobs:
           $server = Join-Path $root 'resources/app/server/main.ts'
           $dist = Join-Path $root 'resources/app/dist'
           if (!(Test-Path $node) -or !(Test-Path $server) -or !(Test-Path (Join-Path $dist 'index.html'))) { throw 'Pacote incompleto' }
+          $env:MARKETPDV_FISCAL = ''
+          node --disable-warning=ExperimentalWarning (Join-Path $root 'resources/app/fiscal/prova.ts')
+          if ($LASTEXITCODE -ne 0) { throw 'Nota fiscal do instalador falhou' }
           $env:MARKETPDV_DATA = $data
           $env:MARKETPDV_STATIC = $dist
           $env:MARKETPDV_PORT = '4321'

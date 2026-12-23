@@ -2,14 +2,29 @@
 import type { Db } from '../../db.ts';
 import { getSetting } from '../../db.ts';
 import { check } from '../../errors.ts';
-import { DEFAULT_RULES, RESERVING, type OrderRules, type OrderStatus, type ServiceOrder } from '../../../src/features/servicos/ordens.ts';
+import { DEFAULT_RULES, pendingReceipts, RESERVING, type OrderRules, type OrderStatus, type FieldReport, type ServiceOrder } from '../../../src/features/servicos/ordens.ts';
 
 type Row = Record<string, any>;
 const SELECT = `SELECT o.*, s.number AS sale_number,
-  COALESCE((SELECT SUM(CASE kind WHEN 'sinal' THEN amount ELSE -amount END) FROM service_order_payments p WHERE p.order_id = o.id),0) AS paid
+  COALESCE((SELECT SUM(CASE kind WHEN 'sinal' THEN amount ELSE -amount END) FROM service_order_payments p WHERE p.order_id = o.id),0) AS paid,
+  COALESCE((SELECT number FROM service_orders w WHERE w.id = o.coverage_ref AND o.coverage = 'garantia'), (SELECT number FROM service_contracts c WHERE c.id = o.coverage_ref AND o.coverage = 'contrato')) AS coverage_number
   FROM service_orders o LEFT JOIN sales s ON s.id = o.sale_id`;
 
-function toOrders(db: Db, rows: Row[]): ServiceOrder[] {
+/** A OS com o que só o servidor usa. */
+export type StoredOrder = ServiceOrder & { round: number };
+function fieldOf(r: Row, round: number): FieldReport | null {
+  if (!r) return null;
+  const { round: seen, ...d } = JSON.parse(r.doc);
+  // A loja reabriu e o celular ainda não soube: não vale como concluída.
+  const status = d.status === 'concluida' && seen < round ? 'em_atendimento' : d.status;
+  return { ...d, status, toReview: status === 'concluida' && r.reviewed_round !== round };
+}
+function toOrders(db: Db, rows: Row[]): StoredOrder[] {
+  const field = db.prepare('SELECT doc,reviewed_round FROM service_order_field WHERE order_id = ?');
+  const receipts = db.prepare('SELECT id,method,amount,person,at,accepted FROM service_order_receipts WHERE order_id = ? ORDER BY at,id');
+  const files = db.prepare('SELECT id,kind,moment,caption,at,file FROM service_order_files WHERE order_id = ? ORDER BY at,id');
+  const serials = db.prepare('SELECT sku,serial FROM service_order_serials WHERE order_id = ? ORDER BY sku,serial');
+  const warranties = db.prepare('SELECT sku,until FROM service_order_warranties WHERE order_id = ? ORDER BY sku');
   const parts = db.prepare('SELECT sku,separated,taken,returned FROM service_order_parts WHERE order_id = ?');
   const moves = db.prepare('SELECT kind,person,items,user_name,at FROM service_order_moves WHERE order_id = ? ORDER BY at DESC, rowid DESC LIMIT 20');
   return rows.map((r) => ({
@@ -18,17 +33,20 @@ function toOrders(db: Db, rows: Row[]): ServiceOrder[] {
     auth: r.auth_at === null ? null : { at: r.auth_at, by: r.auth_by, how: r.auth_how, total: r.auth_total },
     parts: (parts.all(r.id) as Row[]).map((p) => ({ sku: p.sku, separated: p.separated, taken: p.taken, returned: p.returned })),
     moves: (moves.all(r.id) as Row[]).map((m) => ({ kind: m.kind, person: m.person, items: JSON.parse(m.items), userName: m.user_name, at: m.at })),
+    fieldType: r.field_type, round: r.field_round, coverage: r.coverage, coverageRef: r.coverage_ref ? { id: r.coverage_ref, number: r.coverage_number ?? 0 } : null, completedAt: r.completed_at,
+    field: fieldOf(field.get(r.id) as Row, r.field_round), receipts: (receipts.all(r.id) as Row[]).map((x) => ({ ...x, accepted: x.accepted === null ? null : x.accepted === 1 }) as ServiceOrder['receipts'][number]),
+    files: (files.all(r.id) as Row[]).map(({ file, ...x }) => ({ ...x, ready: file !== '' }) as ServiceOrder['files'][number]), serials: (serials.all(r.id) as Row[]).map((x) => ({ sku: x.sku, serial: x.serial })), warranties: (warranties.all(r.id) as Row[]).map((x) => ({ sku: x.sku, until: x.until })),
     saleId: r.sale_id, saleNumber: r.sale_number, createdAt: r.created_at, updatedAt: r.updated_at,
   }));
 }
 
-export const orderRules = (db: Db): OrderRules => getSetting(db, 'orders.rules', DEFAULT_RULES);
+export const orderRules = (db: Db): OrderRules => ({ ...DEFAULT_RULES, ...getSetting<Partial<OrderRules>>(db, 'orders.rules', {}) });
 
-export function getOrder(db: Db, id: string): ServiceOrder | null {
+export function getOrder(db: Db, id: string): StoredOrder | null {
   const r = db.prepare(SELECT + ' WHERE o.id = ?').get(id) as Row | undefined;
   return r ? toOrders(db, [r])[0] : null;
 }
-export function mustOrder(db: Db, id: string, ...allowed: OrderStatus[]): ServiceOrder {
+export function mustOrder(db: Db, id: string, ...allowed: OrderStatus[]): StoredOrder {
   const o = getOrder(db, id);
   check(o, 'Ordem de serviço não encontrada');
   check(o.status !== 'faturada' && o.status !== 'cancelada' || allowed.includes(o.status), `A OS ${o.number} já está encerrada`);
@@ -37,7 +55,8 @@ export function mustOrder(db: Db, id: string, ...allowed: OrderStatus[]): Servic
 }
 
 /** Em andamento sempre completas; encerradas, só as 50 mais recentes. */
-export function listOrders(db: Db): ServiceOrder[] {
+export const listFieldOrders = (db: Db) => toOrders(db, db.prepare(SELECT + " WHERE o.kind = 'campo' AND o.status IN ('autorizada','execucao') ORDER BY o.scheduled_at IS NULL, o.scheduled_at, o.number").all() as Row[]);
+export function listOrders(db: Db): StoredOrder[] {
   const active = db.prepare(SELECT + " WHERE o.status IN ('orcamento','autorizada','execucao','concluida') ORDER BY o.number DESC").all() as Row[];
   const closed = db.prepare(SELECT + " WHERE o.status IN ('faturada','cancelada') ORDER BY o.updated_at DESC, o.number DESC LIMIT 50").all() as Row[];
   return toOrders(db, [...active, ...closed]);
@@ -92,6 +111,7 @@ export function billableOrder(db: Db, orderId: string): ServiceOrder {
   check(o, 'Ordem de serviço não encontrada');
   check(o.status !== 'faturada', `A OS ${o.number} já foi cobrada na venda ${o.saleNumber}`);
   check(o.status === 'concluida', `A OS ${o.number} não está pronta para cobrar`);
+  check(!pendingReceipts(o).length, `Confira antes o dinheiro que o técnico recebeu na OS ${o.number}`);
   return o;
 }
 

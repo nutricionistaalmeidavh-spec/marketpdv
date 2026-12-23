@@ -4,6 +4,7 @@ import type { Db } from '../../db.ts';
 import { loadCatalog, readShiftSummary } from '../p1/repo.ts';
 import { loadFinanceAccounts } from '../financeiro/repo.ts';
 import { loadSales } from '../relatorios/vendas.ts';
+import { fieldOn, fieldOutbox } from '../servicos/campo.ts';
 import { listOrders, reservedBySku } from '../servicos/repo.ts';
 import { balanceOf } from '../../../src/features/financeiro/contas.ts';
 import { buildDre } from '../../../src/features/financeiro/dre.ts';
@@ -64,7 +65,7 @@ function month(db: Db, m: string, accountsAll: ReturnType<typeof loadFinanceAcco
 
 /** `months`: quantos meses refazer. Entre um mês e outro devolve a vez, para não segurar o caixa. */
 export async function snapshot(db: Db, now: number, months: number): Promise<Record<string, unknown>> {
-  const today = localDate(now), all = loadFinanceAccounts(db), out: Record<string, unknown> = { caixa: cash(db), contas: accounts(all, today), os: orders(db), ...stock(db) };
+  const today = localDate(now), all = loadFinanceAccounts(db), out: Record<string, unknown> = { caixa: cash(db), contas: accounts(all, today), os: orders(db), ...(fieldOn(db) ? { campo: fieldOutbox(db, now) } : {}), ...stock(db) };
   for (const m of previousMonths(monthOfDay(today), months)) { await new Promise((r) => setImmediate(r)); if (!db.isOpen) break; Object.assign(out, month(db, m, all)); }
   return out;
 }

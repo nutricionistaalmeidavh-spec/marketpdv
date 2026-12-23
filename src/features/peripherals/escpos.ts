@@ -127,3 +127,10 @@ export function receiptBytes(lines: readonly string[], opts: { drawer?: DrawerPu
   const out = [...parts.flat(), ...text, ...CMD.feed3, ...CMD.cut, ...(opts.drawer ? drawerPulse(opts.drawer) : [])];
   return Uint8Array.from(out);
 }
+
+/** QR Code pelo comando padrão GS ( k (modelo 2, correção M). Texto longo usa pontos menores para caber no papel. */
+export function qrCode(text: string, paper: Paper): number[] {
+  const data = [...new TextEncoder().encode(text)], size = Math.max(3, (paper === '58mm' ? 4 : 5) - (data.length > 250 ? 1 : 0)), n = data.length + 3;
+  check(data.length > 0 && data.length <= 1000, 'QR Code inválido');
+  return [GS, 0x28, 0x6b, 4, 0, 49, 65, 50, 0, GS, 0x28, 0x6b, 3, 0, 49, 67, size, GS, 0x28, 0x6b, 3, 0, 49, 69, 49, GS, 0x28, 0x6b, n & 255, n >> 8, 49, 80, 48, ...data, GS, 0x28, 0x6b, 3, 0, 49, 81, 48];
+}

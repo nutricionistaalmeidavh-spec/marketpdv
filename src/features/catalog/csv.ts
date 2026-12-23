@@ -80,6 +80,7 @@ export function previewImport(text: string, catalog: readonly CatalogProduct[]):
           parentId: existing?.parentId ?? null,
           tracksLots: existing?.tracksLots ?? false,
           service: existing?.service ?? false,
+          warrantyDays: existing?.warrantyDays ?? 0,
         },
         working,
       );

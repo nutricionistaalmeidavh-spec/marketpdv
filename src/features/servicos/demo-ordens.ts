@@ -17,6 +17,7 @@ export function demoOrders(catalog: ReadonlyMap<string, Product>, now = Date.now
       id: 'demo-' + number, number, kind: 'campo', status, customer, phone: '', address: '', equipment: '', technician, description, scheduledAt: hours ? now + hours * HOUR : null, items, total, paid,
       auth: status === 'orcamento' ? null : { at: now - 48 * HOUR, by: customer, how: 'whatsapp', total },
       parts: taken ? items.filter((i) => !catalog.get(i.productId)?.service).map((i) => ({ sku: i.productId, separated: 0, taken: i.qty, returned: 0 })) : [], moves: [],
+      fieldType: '', coverage: '', coverageRef: null, completedAt: null, field: null, receipts: [], files: [], serials: [], warranties: [],
       saleId: null, saleNumber: null, createdAt: now, updatedAt: now,
     };
   });
@@ -27,7 +28,7 @@ export function demoRun(list: ServiceOrder[], action: string, d: any, catalog: R
   if (action === 'order.save') {
     const items: OrderItem[] = d.items.map((i: { productId: string; qty: number }) => ({ ...i, price: old?.items.find((x) => x.productId === i.productId)?.price ?? catalog.get(i.productId)?.price ?? 0 }));
     const { authorization: _a, ...f } = d, next = { ...f, items, total: orderTotal(items) };
-    return old ? change(next) : [{ ...next, number: Math.max(0, ...list.map((o) => o.number)) + 1, status: 'orcamento', paid: 0, auth: null, parts: [], moves: [], saleId: null, saleNumber: null, createdAt: now, updatedAt: now }, ...list];
+    return old ? change(next) : [{ ...next, number: Math.max(0, ...list.map((o) => o.number)) + 1, status: 'orcamento', paid: 0, auth: null, parts: [], moves: [], fieldType: '', coverage: '', coverageRef: null, completedAt: null, field: null, receipts: [], files: [], serials: [], warranties: [], saleId: null, saleNumber: null, createdAt: now, updatedAt: now }, ...list];
   }
   if (!old) throw new Error('Ordem de serviço não encontrada');
   const states = partStates(old, (id) => !catalog.get(id)?.service);

@@ -3,6 +3,7 @@ import { transaction, type Db } from '../../db.ts';
 import { audit } from '../../audit.ts';
 import { AppError, check } from '../../errors.ts';
 import { emitChange } from '../rede/events.ts';
+import { createFromField } from '../servicos/campo.ts';
 import { getOrder } from '../servicos/repo.ts';
 import { isInt } from '../../../src/features/shared/rules.ts';
 
@@ -25,7 +26,7 @@ function schedule(db: Db, d: Record<string, unknown>, who: string, now: number):
   audit(db, { at: now, action: 'order.schedule', userName: `App do dono: ${who}`, entity: 'os:' + o.number, detail: { tecnico: next.tecnico, quando: when(next.quando) } });
   return `OS ${o.number}: ${next.tecnico || 'sem técnico'}, ${when(next.quando)}`;
 }
-const KINDS: Record<string, typeof schedule> = { 'os.agendar': schedule };
+const KINDS: Record<string, (db: Db, d: Record<string, unknown>, who: string, now: number, id: string) => string> = { 'os.agendar': schedule, 'os.nova': createFromField };
 
 export function applyRequest(db: Db, r: Request, now: number): void {
   if (db.prepare('SELECT 1 FROM cloud_inbox WHERE id = ?').get(r.id)) { db.prepare('UPDATE cloud_inbox SET delivered = 0 WHERE id = ?').run(r.id); return; }
@@ -34,7 +35,7 @@ export function applyRequest(db: Db, r: Request, now: number): void {
     transaction(db, () => {
       const run = Object.hasOwn(KINDS, r.tipo) ? KINDS[r.tipo] : null;
       check(run, 'O PDV da loja precisa ser atualizado para aceitar este pedido');
-      save(true, run(db, obj(r.dados), String(r.quem).slice(0, 80), now));
+      save(true, run(db, obj(r.dados), String(r.quem).slice(0, 80), now, r.id));
     });
     emitChange('vendas', 'estoque');
   } catch (e) {

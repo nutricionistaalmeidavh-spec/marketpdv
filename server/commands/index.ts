@@ -8,3 +8,5 @@ import './financeiro.ts';
 import './peripherals.ts';
 import './returns.ts';
 import './servicos.ts';
+import './contratos.ts';
+import './fiscal.ts';

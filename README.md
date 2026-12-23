@@ -31,7 +31,7 @@ F1 atalhos · F2 buscar · F3 código de barras · F5 dinheiro · F6 cartão · 
 ## O que é e o que ainda não é
 
 - **Operação real:** banco SQLite, login, permissões, catálogo, estoque, compras, financeiro, vendas e devoluções. Modo de demonstração isolado.
-- **Limites:** cupom não fiscal, sem emissão NF-e/NFC-e/SAT. Periféricos e provedores externos requerem homologação física/credenciais. Consulte [homologação P5–P11](docs/HOMOLOGACAO-P5-P11.md) e [roadmap](docs/ROADMAP.md).
+- **Limites:** a nota fiscal (NFC-e, NF-e, NFS-e) depende do módulo `fiscal/`, de certificado A1 e da conferência da contabilidade; não há SAT. Periféricos e provedores externos requerem homologação física/credenciais. Consulte [homologação P5–P11](docs/HOMOLOGACAO-P5-P11.md) e [roadmap](docs/ROADMAP.md).
 
 ## Estrutura
 
@@ -40,6 +40,7 @@ src/domain/      regras puras: carrinho, totais, desconto, troco, busca
 src/data/        catálogo de demonstração
 src/components/  ilustração de produto, diálogo acessível
 src/App.tsx      tela do caixa
+fiscal/          módulo de nota fiscal: fontes do ACBr, ponte e prova
 electron/        casca desktop (contextIsolation + sandbox + preload com allowlist)
 tests/           testes de domínio
 e2e/             fluxo Playwright e capturas

@@ -6,3 +6,4 @@ import './financeiro.ts';
 import './peripherals.ts';
 import './servicos.ts';
 import './nuvem.ts';
+import './fiscal.ts';
