@@ -7,6 +7,7 @@ import { createLocalServer, listen } from './http.ts';
 import { backupBeforeMigrate, backupDirOf } from './backup.ts';
 import { createLanServer, listenLan } from './lan.ts';
 import { lanConfig } from './modules/rede/lan-config.ts';
+import { createBridge } from './modules/nuvem/ponte.ts';
 import { getLicense } from './modules/licenca/instancia.ts';
 
 const dataDir = resolve(process.env.MARKETPDV_DATA || 'data');
@@ -35,7 +36,9 @@ if (lan.enabled && lan.cert && lan.key) {
 
 let workerDb=currentDb;let worker=makePrintWorker(workerDb);
 const printerTimer=setInterval(async()=>{if(printing)return;printing=true;try{if(workerDb!==currentDb){workerDb=currentDb;worker=makePrintWorker(workerDb);}await worker();}catch(e){console.error('Fila de impressão:',(e as Error).message);}finally{printing=false;}},1000);
+// App do dono: envia o retrato da loja quando há ligação feita pelo administrador.
+const bridge = createBridge({ db: () => currentDb });
 let stopping=false;
-const stop = () => {if(stopping)return;stopping=true;clearInterval(printerTimer);lanServer?.close();server.close(()=>{const until=Date.now()+5000;const drain=()=>{if(printing&&Date.now()<until){setTimeout(drain,50);return;}if(currentDb.isOpen)currentDb.close();process.exit(0);};drain();});};
+const stop = () => {if(stopping)return;stopping=true;clearInterval(printerTimer);bridge.stop();lanServer?.close();server.close(()=>{const until=Date.now()+5000;const drain=()=>{if(printing&&Date.now()<until){setTimeout(drain,50);return;}if(currentDb.isOpen)currentDb.close();process.exit(0);};drain();});};
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

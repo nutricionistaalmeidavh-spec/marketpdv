@@ -17,8 +17,18 @@
 ## Edição Loja e Serviços
 - Em Gestão > Configurações > Loja, escolha a edição **Loja e Serviços** e informe o nome que sai no cupom. Dá para voltar para Mercado quando quiser: os dados não mudam.
 - Mão de obra: cadastre como produto e marque **É serviço (sem estoque)**.
-- **Ordens de serviço**, no topo do caixa: crie a OS, inclua peças e serviços e toque em **Pronta para cobrar**. Em **Cobrar no caixa**, os itens entram na venda com o preço atual do catálogo.
-- A OS só é cobrada uma vez. Cancelar a venda devolve as peças ao estoque e a OS volta para a fila de cobrança.
+- **Pessoas:** em Gestão > Pessoas, crie o acesso de cada um como Caixa, Estoquista, Gerente ou Administrador. O Estoquista só vê a separação de peças, sem preços.
+- **Regra de pagamento:** em Gestão > Configurações > Autorização de serviços, escolha se a OS pode ser autorizada sem pagamento, com entrada ou só com tudo pago. O gerente libera exceções, que ficam na auditoria.
+- **Caminho da OS**, em **Ordens de serviço** no topo do caixa:
+  1. **Orçamento:** cliente, serviço, peças, técnico e data. Para conserto na loja, escolha **Na bancada**. Dá para enviar por WhatsApp e receber sinal.
+  2. **Autorizar:** registra quem autorizou. As peças ficam reservadas e o preço combinado não muda mais.
+  3. **Separação de peças** (Gestão): o estoquista bipa os itens e entrega ao técnico. É na entrega que a peça sai do estoque, mesmo sem pagamento. Loja sem estoquista usa **Entregar peças** na própria OS.
+  4. **Concluir** e **Cobrar no caixa:** o sinal é descontado. A cobrança não baixa o estoque de novo.
+- Sobrou peça: em **Com o técnico**, toque em **Receber de volta**. Ela sai da OS e do valor.
+- Aumentou o valor: o sistema pede nova autorização. OS cancelada com peça na rua aparece em **Devoluções**.
+- O balcão só vende peça reservada com liberação de quem cuida do estoque.
+- Cancelar a venda de uma OS reabre a cobrança. As peças continuam com o cliente até você receber de volta.
+- **Celular do dono:** em Gestão > Configurações > App do dono, informe o endereço e o código gerados no app. A venda aparece no celular em até 1 minuto. Sem internet, a loja continua e o envio segue depois.
 
 ## Gestão
 - Produtos: CSV, EAN, categorias, variantes como produtos filhos, preço e custo; impressão de etiquetas.
