@@ -2,6 +2,8 @@
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .app.gestao { grid-template-rows: auto 1fr; }
 .g-main { overflow: auto; padding: 14px 16px 32px; display: flex; flex-direction: column; gap: 12px; }
+/* Sem isto as seções encolhem e se sobrepõem quando a tela tem mais conteúdo que altura. */
+.g-main > * { flex-shrink: 0; }
 .g-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .g-head h1 { font-size: 20px; letter-spacing: -.2px; }
 .period { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

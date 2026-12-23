@@ -134,7 +134,7 @@ registerCommand({
 
 const SETTING_KEY = /^[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*)*$/;
 /** Chaves gerenciadas por comandos próprios, nunca por settings.set. */
-const RESERVED = /^(security|backup\.lastAuto|license)\b/;
+const RESERVED = /^(security|backup\.lastAuto|license|store|orders|cloud)\b/;
 
 registerCommand({
   action: 'settings.set',

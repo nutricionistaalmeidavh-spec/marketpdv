@@ -79,6 +79,7 @@ export function previewImport(text: string, catalog: readonly CatalogProduct[]):
           active: ativo ? !['0', 'nao', 'não', 'n', 'false', 'inativo'].includes(ativo) : existing?.active ?? true,
           parentId: existing?.parentId ?? null,
           tracksLots: existing?.tracksLots ?? false,
+          service: existing?.service ?? false,
         },
         working,
       );

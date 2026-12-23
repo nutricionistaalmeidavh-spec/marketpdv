@@ -14,6 +14,22 @@
 - Em Gestão > Vendas / estorno consulte pelo número. Devolva quantidade/mercadoria íntegra; confirme o estorno externo. Troca com crédito direto em dinheiro grava a devolução e nova venda juntas. Fiado em aberto reduz saldo; dívida já recebida requer conciliação.
 - Sangria/suprimento e fechamento: use o menu de caixa e conte o dinheiro físico.
 
+## Edição Loja e Serviços
+- Em Gestão > Configurações > Loja, escolha a edição **Loja e Serviços** e informe o nome que sai no cupom. Dá para voltar para Mercado quando quiser: os dados não mudam.
+- Mão de obra: cadastre como produto e marque **É serviço (sem estoque)**.
+- **Pessoas:** em Gestão > Pessoas, crie o acesso de cada um como Caixa, Estoquista, Gerente ou Administrador. O Estoquista só vê a separação de peças, sem preços.
+- **Regra de pagamento:** em Gestão > Configurações > Autorização de serviços, escolha se a OS pode ser autorizada sem pagamento, com entrada ou só com tudo pago. O gerente libera exceções, que ficam na auditoria.
+- **Caminho da OS**, em **Ordens de serviço** no topo do caixa:
+  1. **Orçamento:** cliente, serviço, peças, técnico e data. Para conserto na loja, escolha **Na bancada**. Dá para enviar por WhatsApp e receber sinal.
+  2. **Autorizar:** registra quem autorizou. As peças ficam reservadas e o preço combinado não muda mais.
+  3. **Separação de peças** (Gestão): o estoquista bipa os itens e entrega ao técnico. É na entrega que a peça sai do estoque, mesmo sem pagamento. Loja sem estoquista usa **Entregar peças** na própria OS.
+  4. **Concluir** e **Cobrar no caixa:** o sinal é descontado. A cobrança não baixa o estoque de novo.
+- Sobrou peça: em **Com o técnico**, toque em **Receber de volta**. Ela sai da OS e do valor.
+- Aumentou o valor: o sistema pede nova autorização. OS cancelada com peça na rua aparece em **Devoluções**.
+- O balcão só vende peça reservada com liberação de quem cuida do estoque.
+- Cancelar a venda de uma OS reabre a cobrança. As peças continuam com o cliente até você receber de volta.
+- **Celular do dono:** em Gestão > Configurações > App do dono, informe o endereço e o código gerados no app. A venda aparece no celular em até 1 minuto. Sem internet, a loja continua e o envio segue depois. O dono também pode agendar uma OS pelo celular: a mudança entra em até 1 minuto e fica na auditoria como **App do dono**. Se a loja já tiver mudado a mesma OS, vale o que está na loja e o dono é avisado.
+
 ## Gestão
 - Produtos: CSV, EAN, categorias, variantes como produtos filhos, preço e custo; impressão de etiquetas.
 - Estoque: entrada, ajuste, perda, lotes e validade. Compras: fornecedores, pedido e recebimento. Financeiro: contas, recorrências, conciliação OFX e DRE gerencial.

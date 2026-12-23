@@ -19,7 +19,10 @@ import { previousPeriod } from '../relatorios/analise.ts';
 import type { SaleRecord } from '../relatorios/tipos.ts';
 import { isDemo, loadFinance, loadProgress, loadSales, saveFinance, saveProgress, today as getToday } from './store.ts';
 
+import { useStore } from '../edicao/useStore.ts';
 import {Backups} from './Backups.tsx';
+import { announceChange } from '../rede/changes.ts';
+import { EDITIONS } from '../edicao/edicao.ts';
 import {Operacao} from './Operacao.tsx';
 const TABS = [
   { id: 'painel', label: 'Painel', icon: LayoutDashboard },
@@ -28,6 +31,7 @@ const TABS = [
   { id: 'dre', label: 'DRE', icon: FileText },
   { id: 'relatorios', label: 'Relatórios', icon: ChartNoAxesColumn },
   { id: 'licenca', label: 'Licença', icon: BadgeCheck },
+  {id:'separacao',label:'Separação de peças',icon:ShoppingBasket},
   {id:'vendas',label:'Vendas / estorno',icon:FileText},
   {id:'produtos',label:'Produtos',icon:ShoppingBasket},
   {id:'estoque',label:'Estoque',icon:ShoppingBasket},
@@ -38,10 +42,11 @@ const TABS = [
   {id:'comissoes',label:'Comissões',icon:Wallet},
   {id:'assistente',label:'Assistente',icon:HelpCircle},
   {id:'dispositivos',label:'Rede e dispositivos',icon:LayoutDashboard},
+  {id:'usuarios',label:'Pessoas',icon:LayoutDashboard},
   {id:'configuracoes',label:'Configurações',icon:LayoutDashboard},
   {id:'backups',label:'Backup e restauração',icon:FileText},
 ] as const;
-const permissions:Record<string,string>={painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',vendas:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings',backups:'backup'};
+const permissions:Record<string,string>={separacao:'picking',usuarios:'users',painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',vendas:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings',backups:'backup'};
 type Tab = (typeof TABS)[number]['id'];
 
 const USER = 'local';
@@ -54,8 +59,9 @@ function tabFromHash(): Tab {
 export default function GestaoApp() {
   const session = useSession();
   const online = session.online;
+  const services=EDITIONS[useStore(online).edition].services;
   const perms=useMemo(()=>new Set(session.user?.effectivePermissions??[]),[session.user]);
-  useEffect(()=>{if(!online)return;const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:invalidateReads});return()=>rt.stop();},[online]);
+  useEffect(()=>{if(!online)return;const rt=connectRealtime({url:(location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/ws/caixa',token:isLanCash()?lanToken():null,onChange:t=>{invalidateReads(t);announceChange();}});return()=>rt.stop();},[online]);
   const today = useMemo(getToday, []);
   const [tab, setTab] = useState<Tab>(tabFromHash);
   const [state, setState] = useState<BankState>(loadFinance);
@@ -164,7 +170,7 @@ export default function GestaoApp() {
           </div>
         </div>
         <nav className="mainnav" aria-label="Gestão">
-          {TABS.slice(0,6).filter(t=>!online||!permissions[t.id]||perms.has(permissions[t.id])).map(({ id, label, icon: Icon }) => (
+          {TABS.slice(0,6).filter(t=>(t.id!=='licenca'||!online||perms.has('sale'))).filter(t=>!online||!permissions[t.id]||perms.has(permissions[t.id])).map(({ id, label, icon: Icon }) => (
             <button key={id} className={'nav-item' + (tab === id ? ' active' : '')} aria-current={tab === id ? 'page' : undefined} onClick={() => go(id)}>
               <Icon size={16} />
               {label}
@@ -177,15 +183,15 @@ export default function GestaoApp() {
               <HelpCircle size={18} />
             </button>
           )}
-          <a className="btn" href={isDemo() ? './?demo=1' : location.pathname}><ArrowLeft size={15} />Voltar ao caixa</a>
+          {online&&!perms.has('sale')?<button className="btn" onClick={()=>{location.hash='';session.logout();}}>Sair</button>:<a className="btn" href={isDemo() ? './' + location.search : location.pathname}><ArrowLeft size={15} />Voltar ao caixa</a>}
         </div>
       </header>
 
       <main className="g-main">
-        {online&&<nav className="op-nav" aria-label="Operação">{[['Operação',['vendas','produtos','estoque','clientes','compras','promocoes']],['Análise',['sugestao','comissoes','assistente']],['Administração',['dispositivos','configuracoes','backups']]].map(([name,ids])=>{const tabs=TABS.slice(6).filter(t=>(ids as string[]).includes(t.id)&&perms.has(permissions[t.id]));return tabs.length?<div className="op-nav-group" key={name as string}><span>{name}</span><div>{tabs.map(t=><button key={t.id} aria-current={tab===t.id?'page':undefined} className={tab===t.id?'btn active':'btn'} onClick={()=>go(t.id)}>{t.label}</button>)}</div></div>:null;})}</nav>}
+        {online&&perms.size>1&&<nav className="op-nav" aria-label="Operação">{[['Operação',['separacao','vendas','produtos','estoque','clientes','compras','promocoes']],['Análise',['sugestao','comissoes','assistente']],['Administração',['usuarios','dispositivos','configuracoes','backups']]].map(([name,ids])=>{const tabs=TABS.slice(6).filter(t=>(ids as string[]).includes(t.id)&&perms.has(permissions[t.id])&&(t.id!=='separacao'||services));return tabs.length?<div className="op-nav-group" key={name as string}><span>{name}</span><div>{tabs.map(t=><button key={t.id} aria-current={tab===t.id?'page':undefined} className={tab===t.id?'btn active':'btn'} onClick={()=>go(t.id)}>{t.label}</button>)}</div></div>:null;})}</nav>}
         <div className="g-head">
           <h1>{current.label}</h1>
-          {showPeriod && (
+          {showPeriod && allowed && (
             <PeriodPicker
               value={period}
               preset={preset}

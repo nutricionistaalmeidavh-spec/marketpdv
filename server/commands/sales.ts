@@ -13,10 +13,12 @@ import { loadCatalog, loadStockSnapshot, loadPromotions } from '../modules/p1/re
 import { activePromotions,promotionDiscounts } from '../../src/features/promotions/promotions.ts';
 import { allocateCents } from '../../src/features/shared/rules.ts';
 import { lancarComissaoVenda,estornarComissao,listSellers } from './diferenciais.ts';
+import { billableOrder, billOrder, reopenOrderOfSale, reservedBySku, shelfQty } from '../modules/servicos/repo.ts';
+import { storeProfile } from './servicos.ts';
 import { getLicense } from '../modules/licenca/instancia.ts';
 
 /** Formas aceitas (P1: crédito, débito e fiado). A coluna é TEXT: novas formas não pedem migration. */
-export const PAYMENT_METHODS = new Set(['dinheiro', 'credito', 'debito', 'pix', 'fiado']);
+export const PAYMENT_METHODS = new Set(['dinheiro', 'credito', 'debito', 'pix', 'fiado', 'adiantamento']);
 const MAX_CENTS = 100_000_000; // R$ 1 milhão, mesmo limite do domínio
 const int = (v: unknown, min = 0, max = MAX_CENTS) => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max;
 
@@ -28,6 +30,8 @@ export interface SaleInput {
   payments: { method: string; amount: number }[];
   /** Obrigatório quando há pagamento em fiado: cliente cadastrado (id ou nome) e vencimento. */
   fiado: { customerId: string; due: string } | null;
+  /** Ordem de serviço cobrada nesta venda. */
+  orderId: string | null;
 }
 
 /** Total da linha: preço unitário (centavos) × quantidade (milésimos), arredondado. */
@@ -58,7 +62,8 @@ export function parseSale(v: unknown): SaleInput {
   const f = d.fiado as Record<string, unknown> | null | undefined;
   check(f == null || (typeof f.customerId === 'string' && typeof f.due === 'string'), 'Fiado inválido');
   const fiado = f ? { customerId: f.customerId as string, due: f.due as string } : null;
-  return { customer, sellerId:typeof d.sellerId==='string'?d.sellerId:null, items, discount: (d.discount as number | undefined) ?? 0, payments, fiado };
+  check(d.orderId == null || (typeof d.orderId === 'string' && d.orderId.length <= 64), 'Ordem de serviço inválida');
+  return { orderId: (d.orderId as string | null | undefined) ?? null, customer, sellerId:typeof d.sellerId==='string'?d.sellerId:null, items, discount: (d.discount as number | undefined) ?? 0, payments, fiado };
 }
 
 export function saleTotals(s: SaleInput) {
@@ -77,23 +82,34 @@ export interface SaleSummary {
   createdAt: number;
   /** Itens vendidos sem saldo suficiente (a venda não é bloqueada). */
   shortages: { sku: string; qty: number }[];
+  /** Peças reservadas para OS vendidas no balcão com liberação. */
+  reserveSold: string[];
 }
 
+/** `ordered`: itens da OS, com quantidade e preço combinados na autorização. */
 function verifyCatalog(db:Db,s:SaleInput,now:number) {
+  const ordered=new Map(s.orderId?billableOrder(db,s.orderId).items.map(i=>[i.productId,i]):[]);
+  for(const o of ordered.values())check(s.items.some(i=>i.productId===o.productId&&i.qty===o.qty),'Os itens da OS não podem mudar no caixa. Ajuste a OS e cobre de novo');
   const catalog=new Map(loadCatalog(db,s.items.map(i=>i.productId)).map(p=>[p.id,p]));
   const seen=new Set<string>();
   const products=s.items.map(i=>{
     const p=catalog.get(i.productId);
-    check(p?.active,'Produto inexistente ou inativo');
+    const agreed=ordered.get(i.productId);
+    check(p&&(p.active||agreed),'Produto inexistente ou inativo');
     check(!seen.has(p.id),'Produto repetido na venda');seen.add(p.id);
-    check(i.unitPrice===p.price,'Preço do produto mudou; confira o carrinho');
+    check(i.unitPrice===(agreed?.price??p.price),'Preço do produto mudou; confira o carrinho');
     check(p.unit==='kg'||i.qty%1000===0,'Quantidade fracionária inválida para unidade');
     check(i.ean===null||p.eans.includes(i.ean),'EAN não pertence ao produto');
     return p;
   });
-  const promo=promotionDiscounts(s.items.map((i,n)=>({sku:i.productId,qty:products[n].unit==='kg'?i.qty:i.qty/1000,price:i.unitPrice,unit:products[n].unit})),activePromotions(loadPromotions(db),now)).discounts.reduce((n,v)=>n+v,0);
+  const promo=promotionDiscounts(s.items.map((i,n)=>({sku:i.productId,qty:products[n].unit==='kg'?i.qty:i.qty/1000,price:i.unitPrice,unit:products[n].unit})).filter(i=>!ordered.has(i.sku)),activePromotions(loadPromotions(db),now)).discounts.reduce((n,v)=>n+v,0);
   check(s.discount>=promo,'Promoção alterada; confira o carrinho');
-  return {products,promo};
+  return {products,promo,ordered};
+}
+/** Peças guardadas para OS que esta venda de balcão consumiria. */
+function eatsReserve(db:Db,s:SaleInput,ordered:ReadonlyMap<string,unknown>):string[]{
+  const reserved=reservedBySku(db);
+  return s.items.filter(i=>{const r=reserved.get(i.productId)??0,shelf=Math.max(0,shelfQty(db,i.productId));return !ordered.has(i.productId)&&r>0&&Math.min(i.qty,shelf)>Math.max(0,shelf-r);}).map(i=>i.name);
 }
 registerCommand<SaleInput, SaleSummary>({
   action: 'sale.finalize',
@@ -108,15 +124,21 @@ registerCommand<SaleInput, SaleSummary>({
     check(t.change <= t.cash, 'Troco só é possível com pagamento em dinheiro');
     return s;
   },
-  approval: ({ user,db,now }, s) =>
-    s.discount > verifyCatalog(db,s,now).promo && !can(user, 'discount')
-      ? { reason: 'Desconto exige aprovação de quem tem permissão de desconto', permission: 'discount' }
-      : null,
+  approval: ({ user,db,now }, s) => {
+    const {promo,ordered}=verifyCatalog(db,s,now);
+    if(s.discount > promo && !can(user, 'discount'))return { reason: 'Desconto exige aprovação de quem tem permissão de desconto', permission: 'discount' };
+    const eaten=can(user,'stock')?[]:eatsReserve(db,s,ordered);
+    return eaten.length?{ reason: `Reservado para ordem de serviço: ${eaten.join(', ')}. Vender exige liberação`, permission: 'stock' }:null;
+  },
   run: ({ db, user, now, commandId, approvedBy }, s) => {
     check(getLicense().status().usable,'Licença indisponível; regularize em Gestão > Licença');
     checkPoint(db,user.id,commandId,s.payments);
     checkCheckoutPix(db,user.id,commandId,s.payments.filter(p=>p.method==='pix').reduce((n,p)=>n+p.amount,0));
-    const {products}=verifyCatalog(db,s,now);
+    const {products,ordered}=verifyCatalog(db,s,now);
+    const order=s.orderId?billableOrder(db,s.orderId):null;
+    check(s.payments.filter(p=>p.method==='adiantamento').reduce((n,p)=>n+p.amount,0)===(order?.paid??0),'O sinal da OS mudou; abra a cobrança de novo');
+    const reserveSold=eatsReserve(db,s,ordered);
+    check(!reserveSold.length||can(user,'stock')||(approvedBy&&can(approvedBy,'stock')),'Há peça reservada para OS nesta venda; peça a liberação do gerente');
     const stock=loadStockSnapshot(db,products.map(p=>p.id));
     const t = saleTotals(s);
     const id = randomUUID();
@@ -131,22 +153,23 @@ registerCommand<SaleInput, SaleSummary>({
     s.payments.forEach((p, n) => pay.run(id, n + 1, p.method, p.amount));
     // P1: lança no turno do operador (dinheiro líquido do troco), cria o fiado e baixa o estoque.
     let changeLeft = t.change;
-    const applied = s.payments.map((p) => {
+    const applied = s.payments.filter((p) => p.method !== 'adiantamento').map((p) => {
       if (p.method !== 'dinheiro' || !changeLeft) return p as { method: 'dinheiro' | 'credito' | 'debito' | 'pix' | 'fiado'; amount: number };
       const take = Math.min(changeLeft, p.amount);
       changeLeft -= take;
       return { method: 'dinheiro' as const, amount: p.amount - take };
     });
-    const { shortages } = applySaleEffects({ db, user, now }, { saleId: id, payments: applied, items: s.items, fiado: s.fiado });
+    const { shortages } = applySaleEffects({ db, user, now }, { saleId: id, payments: applied, items: s.items, fiado: s.fiado, delivered: new Set(ordered.keys()) });
     const seller=s.sellerId??listSellers(db).find(x=>x.active&&x.userId===user.id)?.id;
     if(seller){
       const gross=s.items.map(i=>lineTotal(i.unitPrice,i.qty));
       const discounts=s.discount?allocateCents(gross,s.discount):gross.map(()=>0);
       lancarComissaoVenda(db,{saleId:id,sellerId:seller,itens:products.map((p,n)=>({category:p.category,netCents:gross[n]-discounts[n]})),now});
     }
-    enqueueReceipt(db,id,{store:{name:'MarketPDV'},number,at:new Date(now),operator:user.name,customer:s.customer??undefined,lines:s.items.map((i,n)=>({name:[products[n].name,products[n].detail].filter(Boolean).join(' '),qty:i.qty,unit:products[n].unit,price:i.unitPrice,total:lineTotal(i.unitPrice,i.qty)})),subtotal:t.subtotal,discount:s.discount,total:t.total,payments:s.payments.map(p=>({label:p.method,amount:p.amount})),change:t.change,fiadoDue:s.fiado?.due},now);
+    enqueueReceipt(db,id,{store:{name:storeProfile(db).name},number,at:new Date(now),operator:user.name,customer:s.customer??undefined,lines:s.items.map((i,n)=>({name:[products[n].name,products[n].detail].filter(Boolean).join(' '),qty:i.qty,unit:products[n].unit,price:i.unitPrice,total:lineTotal(i.unitPrice,i.qty)})),subtotal:t.subtotal,discount:s.discount,total:t.total,payments:s.payments.map(p=>({label:p.method==='adiantamento'?'Sinal já pago':p.method,amount:p.amount})),change:t.change,fiadoDue:s.fiado?.due},now);
+    if (s.orderId) billOrder(db, s.orderId, id, now);
     consumeCheckoutPix(db,commandId,id);consumePoint(db,commandId,id);
-    return { id, number, total: t.total, change: t.change, createdAt: now, shortages };
+    return { id, number, total: t.total, change: t.change, createdAt: now, shortages, reserveSold };
   },
   entity: (_s, r) => 'venda:' + r.number,
   auditDetail: (s, r) => ({ total: r.total, discount: s.discount, items: s.items.length, methods: s.payments.map((p) => p.method) }),
@@ -167,7 +190,7 @@ registerCommand({
     check(!db.prepare('SELECT 1 FROM sale_cancellations WHERE sale_id = ?').get(d.saleId), 'Venda já cancelada');
     check(!db.prepare('SELECT 1 FROM sale_returns WHERE sale_id=?').get(d.saleId),'Venda com devolução parcial: devolva apenas os itens restantes');
     const payments=db.prepare('SELECT method,amount FROM sale_payments WHERE sale_id=? ORDER BY line').all(d.saleId) as {method:string;amount:number}[];
-    check(d.externalConfirmed||payments.every(p=>p.method==='dinheiro'||p.method==='fiado'),'Confirme o estorno externo no banco ou terminal');
+    check(d.externalConfirmed||payments.every(p=>['dinheiro','fiado','adiantamento'].includes(p.method)),'Confirme o estorno externo no banco ou terminal');
     const debt=db.prepare('SELECT id,cancelled FROM fin_accounts WHERE request_id=?').get('fiado:'+d.saleId) as {id:string;cancelled:number}|undefined;
     if(payments.some(p=>p.method==='fiado')){
       check(debt,'Fiado sem vínculo financeiro');
@@ -177,7 +200,8 @@ registerCommand({
     let change=sale.change;
     for(const [i,p] of payments.entries()){
       const take=p.method==='dinheiro'?Math.min(change,p.amount):0;change-=take;
-      if(p.method!=='fiado' && p.amount>take)applyRefundEffects({db,user,now},{id:d.saleId+':cancel:'+i,saleId:d.saleId,method:p.method as 'dinheiro'|'credito'|'debito'|'pix',amount:p.amount-take,reason:d.reason});
+      // O sinal continua recebido: a OS reabre com ele e pode ser cobrada ou devolvida.
+      if(p.method!=='fiado' && p.method!=='adiantamento' && p.amount>take)applyRefundEffects({db,user,now},{id:d.saleId+':cancel:'+i,saleId:d.saleId,method:p.method as 'dinheiro'|'credito'|'debito'|'pix',amount:p.amount-take,reason:d.reason});
     }
     // Reverte exatamente os movimentos originais, inclusive lote, sem recriar validade fictícia.
     const moves=db.prepare("SELECT * FROM stock_moves WHERE ref=? AND kind='venda'").all(d.saleId) as {id:string;sku:string;qty:number;unit_cost:number;lot_id:string|null}[];
@@ -186,6 +210,7 @@ registerCommand({
     if(sale.total>0)estornarComissao(db,{saleId:d.saleId,devolucaoId:'cancel:'+d.saleId,devolvidoCents:sale.total,now});
     db.prepare('INSERT INTO sale_cancellations(sale_id,reason,user_id,user_name,approved_by,created_at) VALUES(?,?,?,?,?,?)')
       .run(d.saleId, d.reason, user.id, user.name, approvedBy?.name ?? null, now);
+    reopenOrderOfSale(db, d.saleId, now);
     return { saleId: d.saleId, number: sale.number, cancelled: true };
   },
   entity: (_d, r) => 'venda:' + r.number,

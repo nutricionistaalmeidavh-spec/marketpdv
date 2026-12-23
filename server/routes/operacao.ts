@@ -5,6 +5,7 @@ import { localDate } from '../../src/features/shared/rules.ts';
 import { balance, lotBalances, stockAlerts,stockBalances } from '../../src/features/stock/ledger.ts';
 import { activePromotions } from '../../src/features/promotions/promotions.ts';
 import { openBalance } from '../../src/features/customers/customers.ts';
+import { reservedBySku } from '../modules/servicos/repo.ts';
 import * as repo from '../modules/p1/repo.ts';
 
 registerRoute({
@@ -32,16 +33,16 @@ registerRoute({
   permission: 'stock',
   handler: ({ db, url }) => {
     const sku = url.searchParams.get('sku');
-    const catalog = repo.loadCatalog(db,sku?[sku]:undefined);
+    const catalog = repo.loadCatalog(db,sku?[sku]:undefined).filter((p) => !p.service);
     if (sku) {
       if (!catalog.some((p) => p.id === sku)) throw new AppError(404, 'Produto não encontrado');
       const book = repo.loadStock(db, [sku]);
-      return { sku, qty: balance(book, sku), avgCost: book.avgCost[sku] ?? 0, lots: lotBalances(book, sku), moves: book.moves.slice(-100).reverse() };
+      return { sku, qty: balance(book, sku), reserved: reservedBySku(db).get(sku) ?? 0, avgCost: book.avgCost[sku] ?? 0, lots: lotBalances(book, sku), moves: book.moves.slice(-100).reverse() };
     }
     const book = repo.loadStockSnapshot(db, catalog.map((p) => p.id));
-    const quantities=stockBalances(book);
+    const quantities=stockBalances(book),reserved=reservedBySku(db);
     return {
-      items: catalog.map((p) => ({ sku: p.id, name: p.name, qty: quantities.get(p.id)??0, avgCost: book.avgCost[p.id] ?? 0 })),
+      items: catalog.map((p) => ({ sku: p.id, name: p.name, qty: quantities.get(p.id)??0, reserved: reserved.get(p.id)??0, avgCost: book.avgCost[p.id] ?? 0 })),
       alerts: stockAlerts(book, catalog, localDate(Date.now())),
     };
   },

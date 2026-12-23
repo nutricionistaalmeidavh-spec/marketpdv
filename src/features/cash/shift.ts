@@ -219,14 +219,14 @@ export function recordRefund(
 export function recordReceipt(
   book: CashBook,
   terminal: string,
-  p: { id: string; method: Exclude<PayMethod, 'fiado'>; amount: number; ref: string },
+  p: { id: string; method: Exclude<PayMethod, 'fiado'>; amount: number; ref: string; reason?: string },
   now: number,
 ): CashBook {
   if (book.moves.some((m) => m.id === p.id)) return book;
   const shift = requireShift(book, terminal);
   check(isInt(p.amount, 1), 'Recebimento inválido');
   return addMoves(book, [
-    { id: p.id, shiftId: shift.id, kind: 'recebimento', method: p.method, amount: p.amount, reason: 'Recebimento de fiado', ref: p.ref, at: now },
+    { id: p.id, shiftId: shift.id, kind: 'recebimento', method: p.method, amount: p.amount, reason: p.reason ?? 'Recebimento de fiado', ref: p.ref, at: now },
   ]);
 }
 

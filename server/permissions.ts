@@ -12,6 +12,7 @@ export const PERMISSIONS = {
   customers: 'Cadastro de clientes',
   catalog: 'Cadastro de produtos e preços',
   stock: 'Estoque, compras e fornecedores',
+  picking: 'Separar e entregar peças das OS',
   finance: 'Contas a pagar e receber',
   reports: 'Relatórios e dashboard',
   audit: 'Consultar auditoria',
@@ -26,8 +27,8 @@ export const ADMIN_ONLY: readonly Permission[] = ['users', 'settings', 'backup']
 
 export const ROLE_DEFAULTS: Record<Role, readonly Permission[]> = {
   admin: Object.keys(PERMISSIONS) as Permission[],
-  manager: ['sale', 'discount', 'cancel', 'return', 'cash', 'customers', 'catalog', 'stock', 'finance', 'reports', 'audit'],
-  cashier: ['sale', 'cash', 'customers'],
+  manager: ['sale', 'discount', 'cancel', 'return', 'cash', 'customers', 'catalog', 'stock', 'picking', 'finance', 'reports', 'audit'],
+  cashier: ['sale', 'cash', 'customers', 'picking'],
 };
 
 export const isRole = (v: unknown): v is Role => typeof v === 'string' && (ROLES as readonly string[]).includes(v);

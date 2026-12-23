@@ -8,6 +8,7 @@ import {applyRefundEffects} from './operacao.ts';
 import {loadCatalog,loadPromotions} from '../modules/p1/repo.ts';
 import {activePromotions,promotionDiscounts} from '../../src/features/promotions/promotions.ts';
 import {estornarComissao} from './diferenciais.ts';
+import {depositMethods,orderOfSale,restockFromOrder} from '../modules/servicos/repo.ts';
 
 type Method='dinheiro'|'credito'|'debito'|'pix'|'fiado';
 type Payment={method:Method,amount:number};
@@ -19,7 +20,7 @@ export function previewReturn(db:Db,saleId:string,lines:{itemId:string,qty:numbe
  const sale=db.prepare('SELECT * FROM sales WHERE id=?').get(saleId);check(sale,'Venda não encontrada');
  const prior=listReturns(db,saleId);
  const sold:SoldSale={id:saleId,status:db.prepare('SELECT 1 FROM sale_cancellations WHERE sale_id=?').get(saleId)?'cancelada':'paga',discount:Number(sale.discount),total:Number(sale.total),returns:prior,items:db.prepare('SELECT * FROM sale_items WHERE sale_id=? ORDER BY line').all(saleId).map(i=>({id:String(i.line),sku:String(i.product_id),name:String(i.name),unit:i.unit_snapshot==='kg'?'kg':'un',qty:Number(i.qty),total:Number(i.total)}))};
- const original=db.prepare('SELECT method,amount FROM sale_payments WHERE sale_id=? ORDER BY line').all(saleId);
+ const original=db.prepare('SELECT method,amount FROM sale_payments WHERE sale_id=? ORDER BY line').all(saleId).flatMap(p=>p.method==='adiantamento'?depositMethods(db,saleId):[p]);
 
  let p:ReturnPreview;try{p=returnPreview(sold,lines);}catch(e){throw ruleError((e as Error).message);}
  let change=Number(sale.change);const totals=new Map<Method,number>();
@@ -46,8 +47,10 @@ export function runReturn(ctx:CommandContext,d:ReturnType<typeof parse>){
   }else applyRefundEffects(ctx,{id:commandId+':'+i,saleId:d.saleId,method:x.method,amount:x.amount,reason:d.reason});
  }
  // Aloca a devolução na ordem dos lotes originais; itens sem reposição também consomem sua parcela.
+ const orderId=orderOfSale(db,d.saleId),ordered=new Set(orderId?(JSON.parse(String(db.prepare('SELECT items FROM service_orders WHERE id=?').get(orderId)!.items)) as {productId:string}[]).map(i=>i.productId):[]);
  for(const line of p.lines){
-   if(!line.restock)continue;
+   if(!line.restock||db.prepare('SELECT 1 FROM products WHERE id=? AND is_service=1').get(line.sku))continue;
+   if(orderId&&ordered.has(line.sku)){restockFromOrder(db,{orderId,sku:line.sku,qty:line.qty,id:commandId,reason:d.reason,now,userId:user.id});continue;}
    let skip=prior.flatMap(r=>r.lines).filter(x=>x.itemId===line.itemId).reduce((n,x)=>n+x.qty,0),left=line.qty;
    const moves=db.prepare("SELECT * FROM stock_moves WHERE ref=? AND sku=? AND kind='venda' ORDER BY at,rowid").all(d.saleId,line.sku);
    const insert=db.prepare("INSERT INTO stock_moves(id,sku,kind,qty,unit_cost,lot_id,reason,ref,at,user_id) VALUES(?,?,'devolucao_cliente',?,?,?,?,?,?,?)");
