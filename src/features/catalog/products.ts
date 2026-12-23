@@ -30,6 +30,8 @@ export interface CatalogProduct {
   tracksLots?: boolean;
   /** Mão de obra: vende como item, mas não tem estoque. */
   service?: boolean;
+  /** Garantia em dias, contada da conclusão da OS. */
+  warrantyDays?: number;
 }
 
 export function validateProduct(p: CatalogProduct, catalog: readonly CatalogProduct[]): CatalogProduct {
@@ -45,6 +47,7 @@ export function validateProduct(p: CatalogProduct, catalog: readonly CatalogProd
   for (const e of p.eans) check(isValidGtin(e), `EAN ${e} inválido (dígito verificador)`);
   if (p.unit === 'kg') check(/^\d{1,5}$/.test(p.code), 'Produto por kg precisa de código numérico de até 5 dígitos (PLU da balança)');
   check(!p.service || (p.unit === 'un' && !p.tracksLots && !p.parentId), 'Serviço usa unidade "un", sem lote e sem produto pai');
+  check(isInt(p.warrantyDays ?? 0, 0, 3650), 'Garantia deve ficar entre 0 e 3650 dias');
   const others = catalog.filter((o) => o.id !== p.id);
   check(!others.some((o) => o.code.toLowerCase() === p.code.toLowerCase()), `Código ${p.code} já usado`);
   for (const e of p.eans) {
@@ -55,7 +58,7 @@ export function validateProduct(p: CatalogProduct, catalog: readonly CatalogProd
     const parent = others.find((o) => o.id === p.parentId);
     check(parent && !parent.parentId, 'Produto pai inválido para a variante');
   }
-  return { ...p, name: p.name.trim(), detail: p.detail.trim(), category: p.category.trim(), parentId: p.parentId ?? null, service: p.service === true, minStock: p.service ? 0 : p.minStock };
+  return { ...p, name: p.name.trim(), detail: p.detail.trim(), category: p.category.trim(), parentId: p.parentId ?? null, service: p.service === true, warrantyDays: p.warrantyDays ?? 0, minStock: p.service ? 0 : p.minStock };
 }
 
 export function upsertProduct(catalog: readonly CatalogProduct[], p: CatalogProduct): CatalogProduct[] {

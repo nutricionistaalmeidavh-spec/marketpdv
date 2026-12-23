@@ -1,5 +1,5 @@
 /** Ordem de serviço da loja: regras puras, usadas pelo servidor e pela tela. */
-import { check, isInt, isText, MAX_CENTS } from '../shared/rules.ts';
+import { check, isDate, isInt, isText, MAX_CENTS } from '../shared/rules.ts';
 
 export type OrderStatus = 'orcamento' | 'autorizada' | 'execucao' | 'concluida' | 'faturada' | 'cancelada';
 export type OrderKind = 'campo' | 'bancada';
@@ -10,8 +10,26 @@ export const KIND_LABEL: Record<OrderKind, string> = { campo: 'No cliente', banc
 /** Situações em que a peça fica guardada para a OS. */
 export const RESERVING: readonly OrderStatus[] = ['autorizada', 'execucao'];
 
-export const AUTH_HOW = { loja: 'Na loja', telefone: 'Por telefone', whatsapp: 'Pelo WhatsApp', assinatura: 'Assinatura no papel' } as const;
+export const AUTH_HOW = { loja: 'Na loja', telefone: 'Por telefone', whatsapp: 'Pelo WhatsApp', assinatura: 'Assinatura no papel', garantia: 'Garantia', contrato: 'Contrato' } as const;
 export type AuthHow = keyof typeof AUTH_HOW;
+
+/** O que a pessoa escolhe; garantia e contrato o sistema preenche. */
+export const AUTH_CHOICES: readonly AuthHow[] = ['loja', 'telefone', 'whatsapp', 'assinatura'];
+export type Coverage = '' | 'garantia' | 'contrato';
+export const COVERAGE_LABEL: Record<Exclude<Coverage, ''>, string> = { garantia: 'Em garantia', contrato: 'Contrato' };
+
+export type FieldStatus = 'aberta' | 'agendada' | 'em_deslocamento' | 'em_atendimento' | 'concluida' | 'cancelada';
+export const FIELD_LABEL: Record<FieldStatus, string> = { aberta: 'No celular, sem data', agendada: 'No celular do técnico', em_deslocamento: 'Técnico a caminho', em_atendimento: 'Em atendimento', concluida: 'Técnico concluiu', cancelada: 'Cancelada' };
+/** O que veio do celular. Quantidades em milésimos. */
+export interface FieldReport {
+  status: FieldStatus; technician: string; checkIn: number | null; checkOut: number | null; note: string;
+  answers: { label: string; value: string }[]; checklist: { label: string; done: boolean }[];
+  used: Record<string, number>; extras: { id: string; name: string; qty: number }[];
+  /** Falta alguém da loja conferir sobras, peças a mais e o serviço. */
+  toReview: boolean;
+}
+export interface StreetReceipt { id: string; method: 'dinheiro' | 'pix' | 'credito' | 'debito'; amount: number; person: string; at: number; accepted: boolean | null }
+export interface OrderFile { id: string; kind: 'foto' | 'assinatura'; moment: string; caption: string; at: number; ready: boolean }
 
 /** Quantidade em milésimos; preço unitário combinado, em centavos. */
 export interface OrderItem { productId: string; qty: number; price: number }
@@ -37,6 +55,17 @@ export interface ServiceOrder {
   auth: { at: number; by: string; how: AuthHow; total: number } | null;
   parts: OrderPart[];
   moves: OrderMove[];
+  /** Tipo de atendimento no app do técnico. */
+  fieldType: string;
+  coverage: Coverage;
+  /** OS de origem (garantia) ou contrato. */
+  coverageRef: { id: string; number: number } | null;
+  completedAt: number | null;
+  field: FieldReport | null;
+  receipts: StreetReceipt[];
+  files: OrderFile[];
+  serials: { sku: string; serial: string }[];
+  warranties: { sku: string; until: string }[];
   saleId: string | null;
   saleNumber: number | null;
   createdAt: number;
@@ -54,6 +83,9 @@ export interface OrderInput {
   technician: string;
   description: string;
   scheduledAt: number | null;
+  fieldType: string;
+  /** Id da OS original, quando é atendimento em garantia. */
+  warrantyOf: string | null;
   items: { productId: string; qty: number }[];
   /** Obrigatória quando o valor de uma OS já autorizada aumenta. */
   authorization: Authorization | null;
@@ -86,7 +118,10 @@ export function validateOrder(v: unknown): OrderInput {
   const scheduledAt = d.scheduledAt ?? null;
   check(scheduledAt === null || isInt(scheduledAt, 1, 8.64e15), 'Data agendada inválida');
   const items = validateLines(d.items, 'productId').map(({ key, qty }) => ({ productId: key, qty }));
-  return { ...o, scheduledAt, items, authorization: d.authorization ? validateAuthorization(d.authorization) : null };
+  const fieldType = text(d.fieldType);
+  check(fieldType.length <= 40, 'Tipo de atendimento inválido');
+  check(d.warrantyOf == null || isText(d.warrantyOf, 64), 'OS de origem inválida');
+  return { ...o, scheduledAt, fieldType, warrantyOf: (d.warrantyOf as string | null | undefined) ?? null, items, authorization: d.authorization ? validateAuthorization(d.authorization) : null };
 }
 
 /** Lista [{sku|productId, qty}] sem repetição. */
@@ -108,8 +143,8 @@ export function orderTotal(items: readonly OrderItem[]): number {
   return n;
 }
 
-export interface OrderRules { payment: 'livre' | 'entrada' | 'total'; percent: number }
-export const DEFAULT_RULES: OrderRules = { payment: 'livre', percent: 50 };
+export interface OrderRules { payment: 'livre' | 'entrada' | 'total'; percent: number; /** O técnico pode receber no cliente. */ street: boolean }
+export const DEFAULT_RULES: OrderRules = { payment: 'livre', percent: 50, street: false };
 export const PAYMENT_RULE_LABEL: Record<OrderRules['payment'], string> = {
   livre: 'Autorizar sem pagamento', entrada: 'Exigir entrada', total: 'Exigir pagamento total',
 };
@@ -117,7 +152,7 @@ export function validateRules(v: unknown): OrderRules {
   const d = (v ?? {}) as Record<string, unknown>;
   check(typeof d.payment === 'string' && Object.hasOwn(PAYMENT_RULE_LABEL, d.payment), 'Escolha a regra de pagamento');
   check(isInt(d.percent, 1, 100), 'Entrada deve ficar entre 1% e 100%');
-  return { payment: d.payment as OrderRules['payment'], percent: d.percent };
+  return { payment: d.payment as OrderRules['payment'], percent: d.percent, street: d.street === true };
 }
 /** Quanto precisa estar pago para autorizar. */
 export const requiredToAuthorize = (r: OrderRules, total: number) => (r.payment === 'livre' ? 0 : r.payment === 'total' ? total : Math.ceil((total * r.percent) / 100));
@@ -137,3 +172,41 @@ export function partStates(o: Pick<ServiceOrder, 'items' | 'parts'>, isPart: (id
 }
 
 export const qtyText = (milli: number) => String(milli / 1000).replace('.', ',');
+
+/** Sobra de peça: o que saiu menos o que o técnico disse que usou. */
+export const leftoverOf = (s: PartState, f: FieldReport | null) => (f && f.used[s.sku] !== undefined ? Math.max(0, s.out - f.used[s.sku]) : 0);
+export const pendingReceipts = (o: Pick<ServiceOrder, 'receipts'>) => o.receipts.filter((r) => r.accepted === null);
+
+export interface FieldInfo { linked: boolean; technicians: string[]; types: { key: string; label: string; minutes: number }[] }
+/** Mesmo técnico em dois lugares ao mesmo tempo. */
+export function conflictsOf(list: readonly ServiceOrder[], o: Pick<ServiceOrder, 'id' | 'technician' | 'scheduledAt' | 'fieldType' | 'kind'>, types: FieldInfo['types'] = []): ServiceOrder[] {
+  const who = o.technician.trim().toLowerCase(), end = (x: { scheduledAt: number | null; fieldType: string }) => x.scheduledAt! + (types.find((t) => t.key === x.fieldType)?.minutes ?? 60) * 60_000;
+  if (!who || !o.scheduledAt || o.kind !== 'campo') return [];
+  return list.filter((x) => x.id !== o.id && x.kind === 'campo' && x.scheduledAt && ['orcamento', 'autorizada', 'execucao'].includes(x.status) && x.technician.trim().toLowerCase() === who && x.scheduledAt < end(o) && end(x) > o.scheduledAt!);
+}
+
+const SERIAL = /^[A-Za-z0-9 ./_-]{2,60}$/;
+export function validateSerials(v: unknown): string[] {
+  check(Array.isArray(v) && v.length <= 200, 'Números de série inválidos');
+  const out = [...new Set((v as unknown[]).map((s) => text(s).toUpperCase()).filter(Boolean))];
+  for (const s of out) check(SERIAL.test(s), `Número de série inválido: ${s.slice(0, 60)}`);
+  return out;
+}
+
+export type ContractStatus = 'ativo' | 'pausado' | 'encerrado';
+export interface Contract { id: string; number: number; customer: string; phone: string; address: string; description: string; technician: string; fieldType: string; amount: number; dueDay: number; nextCharge: string; visitMonths: number; nextVisit: string | null; status: ContractStatus }
+export type ContractInput = Omit<Contract, 'number' | 'status' | 'nextCharge'> & { firstMonth: string };
+export function validateContract(v: unknown): ContractInput {
+  const d = (v ?? {}) as Record<string, unknown>;
+  const c = { id: d.id as string, customer: text(d.customer), phone: text(d.phone), address: text(d.address), description: text(d.description), technician: text(d.technician), fieldType: text(d.fieldType), amount: d.amount as number, dueDay: d.dueDay as number, visitMonths: d.visitMonths as number, nextVisit: text(d.nextVisit) || null, firstMonth: text(d.firstMonth) };
+  check(isText(c.id, 64), 'Contrato inválido');
+  check(isText(c.customer, 120), 'Informe o cliente');
+  check(c.phone.length <= 30 && c.address.length <= 200 && c.technician.length <= 80 && c.fieldType.length <= 40, 'Algum campo passou do tamanho permitido');
+  check(isText(c.description, 1000), 'Descreva o que o contrato cobre');
+  check(isInt(c.amount, 0, MAX_CENTS), 'Valor mensal inválido');
+  check(isInt(c.dueDay, 1, 28), 'O vencimento deve ficar entre o dia 1 e o 28');
+  check(/^\d{4}-(0[1-9]|1[0-2])$/.test(c.firstMonth), 'Informe o primeiro mês de cobrança');
+  check(isInt(c.visitMonths, 0, 24), 'Intervalo de visitas inválido');
+  check(!c.visitMonths || (c.nextVisit && isDate(c.nextVisit)), 'Informe a data da primeira visita');
+  return { ...c, nextVisit: c.visitMonths ? c.nextVisit : null };
+}

@@ -20,10 +20,11 @@ import stockBalance from './0460_stock_balance.ts';
 import lojaServicos from './0470_loja_servicos.ts';
 import nuvem from './0480_nuvem.ts';
 import pedidos from './0490_pedidos.ts';
+import campo from './0500_campo_posvenda.ts';
 export interface Migration {
   version: number;
   name: string;
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix, exchanges, point, stockBalance, lojaServicos, nuvem, pedidos];
+export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix, exchanges, point, stockBalance, lojaServicos, nuvem, pedidos, campo];

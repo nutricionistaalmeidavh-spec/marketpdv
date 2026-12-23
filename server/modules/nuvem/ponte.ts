@@ -5,6 +5,9 @@ import { getSetting, setSetting, transaction, type Db } from '../../db.ts';
 import { AppError, check } from '../../errors.ts';
 import { onChange } from '../rede/events.ts';
 import { snapshot } from './retrato.ts';
+import { applyField, forgetCloudInfo, saveCloudInfo } from '../servicos/campo.ts';
+import { emitChange } from '../rede/events.ts';
+import { downloadPhotos } from './fotos.ts';
 import { applyRequest, markDelivered, pendingReplies, type Request } from './pedidos.ts';
 
 export interface Link { url: string; token: string; since: number; /** A nuvem recusou a chave: precisa ligar de novo. */ rejected?: boolean }
@@ -40,14 +43,14 @@ export async function connect(db: Db, input: { url: unknown; code: unknown; stor
   check(code.length >= 6 && code.length <= 40, 'Informe o código gerado no app');
   const r = await call(send, url + '/api/pdv/ativar', { codigo: code, loja: input.store.slice(0, 80) });
   if (r.status !== 201 || typeof r.body?.token !== 'string') throw new AppError(400, typeof r.body?.erro === 'string' ? r.body.erro : 'Este endereço não é do app do dono, ou ele precisa ser atualizado');
-  transaction(db, () => { setSetting(db, KEY, { url, token: r.body.token, since: now } satisfies Link); db.exec('DELETE FROM cloud_sent'); });
+  transaction(db, () => { setSetting(db, KEY, { url, token: r.body.token, since: now } satisfies Link); db.exec('DELETE FROM cloud_sent'); forgetCloudInfo(db); });
   status = { lastSent: null, error: '' };
   wake();
 }
 /** Desliga aqui mesmo sem internet; avisar a nuvem é uma cortesia. */
 export async function disconnect(db: Db, send: Send = fetch): Promise<void> {
   const l = cloudLink(db);
-  setSetting(db, KEY, null); db.exec('DELETE FROM cloud_sent');
+  setSetting(db, KEY, null); db.exec('DELETE FROM cloud_sent'); forgetCloudInfo(db);
   status = { lastSent: null, error: '' };
   if (l && !l.rejected) await call(send, l.url + '/api/pdv/desligar', {}, l.token).catch(() => {});
 }
@@ -77,20 +80,27 @@ export async function push(db: Db, months: number, send: Send = fetch, now = Dat
 
 /** Busca o que o dono pediu, aplica e responde. Devolve quantos pedidos novos foram tratados. */
 export async function pull(db: Db, send: Send = fetch, now = Date.now()): Promise<number> {
-  let total = 0;
+  let total = 0, seen: { os: string; seq: number }[] = [], news = false;
   for (let i = 0; i < 5; i++) {
     const link = cloudLink(db);
     if (!link || link.rejected) return total;
-    const replies = pendingReplies(db), r = await call(send, link.url + '/api/pdv/pedidos', { respostas: replies }, link.token);
+    const replies = pendingReplies(db), r = await call(send, link.url + '/api/pdv/pedidos', { respostas: replies, vistos: seen }, link.token);
     if (!db.isOpen || cloudLink(db)?.token !== link.token) return total;
     if (r.status === 401) { setSetting(db, KEY, { ...link, rejected: true }); return total; }
     if (r.status !== 200 || !Array.isArray(r.body?.pedidos)) throw new AppError(502, 'O app do dono não respondeu como esperado');
     if (replies.length) markDelivered(db, replies.map((x) => x.id), now);
     const list = (r.body.pedidos as Request[]).filter((p) => typeof p?.id === 'string' && p.id.length <= 64);
-    if (!list.length) return total;
+    const info = saveCloudInfo(db, r.body), field = (Array.isArray(r.body.campo) ? r.body.campo : []).filter((x: any) => typeof x?.os === 'string' && Number.isSafeInteger(x.seq));
     for (const p of list) applyRequest(db, p, now);
-    total += list.length;
+    let changed = info;
+    // Confirma também a OS que a loja não tem mais; senão ela voltaria para sempre.
+    for (const x of field) changed = applyField(db, x, now) || changed;
+    seen = field.map((x: any) => ({ os: x.os, seq: x.seq }));
+    if (changed) { news = true; emitChange('vendas'); }
+    total += list.length + (changed ? 1 : 0);
+    if (!list.length && !field.length) break;
   }
+  if (news || total) await downloadPhotos(db, cloudLink(db), send).catch(() => {});
   return total;
 }
 
