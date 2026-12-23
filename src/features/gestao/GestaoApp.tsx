@@ -41,6 +41,7 @@ const TABS = [
   {id:'compras',label:'Compras',icon:ShoppingBasket},
   {id:'promocoes',label:'Promoções',icon:ShoppingBasket},
   {id:'sugestao',label:'Sugestão de compras',icon:ChartNoAxesColumn},
+  {id:'resultado-os',label:'Lucro das OS',icon:ChartNoAxesColumn},
   {id:'comissoes',label:'Comissões',icon:Wallet},
   {id:'assistente',label:'Assistente',icon:HelpCircle},
   {id:'dispositivos',label:'Rede e dispositivos',icon:LayoutDashboard},
@@ -48,7 +49,7 @@ const TABS = [
   {id:'configuracoes',label:'Configurações',icon:LayoutDashboard},
   {id:'backups',label:'Backup e restauração',icon:FileText},
 ] as const;
-const permissions:Record<string,string>={separacao:'picking',contratos:'finance',notas:'sale',usuarios:'users',painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',vendas:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings',backups:'backup'};
+const permissions:Record<string,string>={separacao:'picking',contratos:'finance',notas:'sale',usuarios:'users',painel:'reports',contas:'finance',conciliacao:'finance',dre:'reports',relatorios:'reports',vendas:'reports',produtos:'catalog',estoque:'stock',clientes:'customers',compras:'stock',promocoes:'catalog',sugestao:'stock','resultado-os':'reports',comissoes:'reports',assistente:'reports',dispositivos:'settings',configuracoes:'settings',backups:'backup'};
 type Tab = (typeof TABS)[number]['id'];
 
 const USER = 'local';
@@ -69,6 +70,7 @@ export default function GestaoApp() {
   const [state, setState] = useState<BankState>(loadFinance);
   const stateRef = useRef(state);
   const [sales, setSales] = useState<SaleRecord[]>(loadSales);
+  const [covered, setCovered] = useState<{ date: string; cost: number }[]>([]);
   const [preset, setPreset] = useState<Preset>('mes');
   const [period, setPeriod] = useState(() => presetPeriod('mes', today));
   const [progress, setProgress] = useState(() => loadProgress(USER));
@@ -111,8 +113,8 @@ export default function GestaoApp() {
     const from = previousPeriod(period).from;
     let current=true;
     api
-      .get<{ sales: SaleRecord[] }>(`/api/relatorios/registros?de=${from}&ate=${period.to}`)
-      .then((r) => {if(current)setSales(r.sales);})
+      .get<{ sales: SaleRecord[]; covered: { date: string; cost: number }[] }>(`/api/relatorios/registros?de=${from}&ate=${period.to}`)
+      .then((r) => {if(current){setSales(r.sales);setCovered(r.covered);}})
       .catch((e) => {if(current)setToast({ msg: e.message, error: true });});
     return()=>{current=false};
   }, [online, period,perms]);
@@ -148,7 +150,7 @@ export default function GestaoApp() {
     [online, reloadFinance],
   );
 
-  const dre = useMemo(() => tab==='dre'?buildDre({ sales, accounts: state.accounts, period }):null, [tab,sales, state.accounts, period]);
+  const dre = useMemo(() => tab==='dre'?buildDre({ sales, accounts: state.accounts, covered, period }):null, [tab,sales, covered, state.accounts, period]);
   const facts = {
     banks: state.banks.length,
     accounts: state.accounts.length,
@@ -190,7 +192,7 @@ export default function GestaoApp() {
       </header>
 
       <main className="g-main">
-        {online&&perms.size>1&&<nav className="op-nav" aria-label="Operação">{[['Operação',['separacao','contratos','notas','vendas','produtos','estoque','clientes','compras','promocoes']],['Análise',['sugestao','comissoes','assistente']],['Administração',['usuarios','dispositivos','configuracoes','backups']]].map(([name,ids])=>{const tabs=TABS.slice(6).filter(t=>(ids as string[]).includes(t.id)&&perms.has(permissions[t.id])&&(!['separacao','contratos'].includes(t.id)||services));return tabs.length?<div className="op-nav-group" key={name as string}><span>{name}</span><div>{tabs.map(t=><button key={t.id} aria-current={tab===t.id?'page':undefined} className={tab===t.id?'btn active':'btn'} onClick={()=>go(t.id)}>{t.label}</button>)}</div></div>:null;})}</nav>}
+        {online&&perms.size>1&&<nav className="op-nav" aria-label="Operação">{[['Operação',['separacao','contratos','notas','vendas','produtos','estoque','clientes','compras','promocoes']],['Análise',['resultado-os','sugestao','comissoes','assistente']],['Administração',['usuarios','dispositivos','configuracoes','backups']]].map(([name,ids])=>{const tabs=TABS.slice(6).filter(t=>(ids as string[]).includes(t.id)&&perms.has(permissions[t.id])&&(!['separacao','contratos','resultado-os'].includes(t.id)||services));return tabs.length?<div className="op-nav-group" key={name as string}><span>{name}</span><div>{tabs.map(t=><button key={t.id} aria-current={tab===t.id?'page':undefined} className={tab===t.id?'btn active':'btn'} onClick={()=>go(t.id)}>{t.label}</button>)}</div></div>:null;})}</nav>}
         <div className="g-head">
           <h1>{current.label}</h1>
           {showPeriod && allowed && (
@@ -218,7 +220,7 @@ export default function GestaoApp() {
         {tab === 'conciliacao' && <Conciliacao state={state} mutate={mutate} />}
         {tab === 'dre' && dre && <DreView dre={dre} period={period} />}
         {tab === 'relatorios' && (
-          <Relatorios sales={sales} accounts={state.accounts} period={period} notify={notify} onExported={() => setProgress((p) => ({ ...p, exported: true }))} />
+          <Relatorios covered={covered} sales={sales} accounts={state.accounts} period={period} notify={notify} onExported={() => setProgress((p) => ({ ...p, exported: true }))} />
         )}
         {tab === 'licenca' && <Licenca notify={notify} />}
         </>}

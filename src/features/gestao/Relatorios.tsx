@@ -11,7 +11,7 @@ import { Empty, pct, Section } from './ui.tsx';
 
 type View = 'produtos' | 'categorias' | 'operadores' | 'pagamentos';
 
-export function Relatorios({ sales, accounts, period, onExported, notify }: { sales: SaleRecord[]; accounts: Account[]; period: Period; onExported: () => void; notify: (msg: string, error?: boolean) => void }) {
+export function Relatorios({ covered, sales, accounts, period, onExported, notify }: { covered: { date: string; cost: number }[]; sales: SaleRecord[]; accounts: Account[]; period: Period; onExported: () => void; notify: (msg: string, error?: boolean) => void }) {
   const r = useMemo(() => salesReport(sales, period), [sales, period]);
   const [view, setView] = useState<View>('produtos');
   const [abc, setAbc] = useState<'' | 'A' | 'B' | 'C'>('');
@@ -27,7 +27,7 @@ export function Relatorios({ sales, accounts, period, onExported, notify }: { sa
         download(await res.blob(), fileName(period, format));
       } else {
         // Sem servidor local (navegador/demonstração): XLSX vira CSV e PDF vai para a impressão.
-        const ds = buildDatasets(r, buildDre({ sales, accounts, period }), sections);
+        const ds = buildDatasets(r, buildDre({ sales, accounts, covered, period }), sections);
         if (format === 'xlsx') {
           download(new Blob(['﻿' + toCsv(ds)], { type: 'text/csv;charset=utf-8' }), fileName(period, 'csv'));
           notify('Servidor local indisponível: exportado em CSV (abre no Excel).');

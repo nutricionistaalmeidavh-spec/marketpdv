@@ -5,6 +5,9 @@ import { AppError, check } from '../../errors.ts';
 import { emitChange } from '../rede/events.ts';
 import { createFromField } from '../servicos/campo.ts';
 import { getOrder } from '../servicos/repo.ts';
+import { authorizeOrder, setDiscount } from '../../commands/servicos.ts';
+import { decideApproval } from '../../approvals.ts';
+import { formatBRL } from '../../../src/domain/money.ts';
 import { isInt } from '../../../src/features/shared/rules.ts';
 
 export interface Request { id: string; tipo: string; quem: string; dados: unknown }
@@ -26,7 +29,38 @@ function schedule(db: Db, d: Record<string, unknown>, who: string, now: number):
   audit(db, { at: now, action: 'order.schedule', userName: `App do dono: ${who}`, entity: 'os:' + o.number, detail: { tecnico: next.tecnico, quando: when(next.quando) } });
   return `OS ${o.number}: ${next.tecnico || 'sem técnico'}, ${when(next.quando)}`;
 }
-const KINDS: Record<string, (db: Db, d: Record<string, unknown>, who: string, now: number, id: string) => string> = { 'os.agendar': schedule, 'os.nova': createFromField };
+/** O dono viu um valor no celular. Se a loja mexeu no orçamento depois disso, ele precisa ver de novo. */
+function sameQuote(db: Db, d: Record<string, unknown>) {
+  const seen = obj(d.antes), o = typeof d.os === 'string' ? getOrder(db, d.os) : null;
+  check(o, 'Esta OS não existe mais na loja');
+  check(isInt(seen.total) && isInt(seen.desconto), 'Pedido inválido');
+  check(o.status === 'orcamento', `A OS ${o.number} não está mais em orçamento`);
+  check(o.total === seen.total && o.discount === seen.desconto, `O orçamento ${o.number} mudou na loja e agora é ${formatBRL(o.total)}. Confira e responda de novo`);
+  return o;
+}
+function discount(db: Db, d: Record<string, unknown>, who: string, now: number): string {
+  const o = sameQuote(db, d);
+  check(isInt(d.desconto), 'Pedido inválido');
+  const r = setDiscount(db, o.id, d.desconto, now);
+  audit(db, { at: now, action: 'order.discount', userName: `App do dono: ${who}`, entity: 'os:' + o.number, detail: { desconto: r.discount, total: r.total } });
+  return `OS ${o.number}: ${formatBRL(r.total)}`;
+}
+function authorize(db: Db, d: Record<string, unknown>, who: string, now: number): string {
+  const o = sameQuote(db, d), by = typeof d.por === 'string' ? d.por.trim() : '';
+  check(by && by.length <= 120 && ['loja', 'telefone', 'whatsapp', 'assinatura'].includes(d.como as string), 'Pedido inválido');
+  const owner = db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1 ORDER BY created_at LIMIT 1").get() as { id: string } | undefined;
+  check(owner, 'A loja não tem administrador ativo');
+  const r = authorizeOrder(db, o.id, { by, how: d.como as 'loja', exception: d.semPagamento === true }, owner.id, now);
+  audit(db, { at: now, action: 'order.authorize', userName: `App do dono: ${who}`, entity: 'os:' + o.number, detail: { autorizou: by, como: d.como, total: o.total, ...(r.missing ? { excecao: true, faltava: r.missing } : {}) } });
+  return `OS ${o.number} autorizada${r.shortages.length ? `. Falta no estoque: ${r.shortages.map((s) => s.name).join(', ').slice(0, 200)}` : ''}`;
+}
+function decide(db: Db, d: Record<string, unknown>, who: string, now: number): string {
+  check(typeof d.aprovacao === 'string' && typeof d.aceito === 'boolean', 'Pedido inválido');
+  const text = decideApproval(db, { id: d.aprovacao, accept: d.aceito, note: typeof d.motivo === 'string' ? d.motivo.trim().slice(0, 200) : '', who }, now);
+  audit(db, { at: now, action: d.aceito ? 'approval.accept' : 'approval.refuse', userName: `App do dono: ${who}`, entity: 'aprovacao:' + d.aprovacao });
+  return text;
+}
+const KINDS: Record<string, (db: Db, d: Record<string, unknown>, who: string, now: number, id: string) => string> = { 'os.agendar': schedule, 'os.nova': createFromField, 'os.desconto': discount, 'os.autorizar': authorize, aprovacao: decide };
 
 export function applyRequest(db: Db, r: Request, now: number): void {
   if (db.prepare('SELECT 1 FROM cloud_inbox WHERE id = ?').get(r.id)) { db.prepare('UPDATE cloud_inbox SET delivered = 0 WHERE id = ?').run(r.id); return; }

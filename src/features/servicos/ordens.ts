@@ -49,6 +49,8 @@ export interface ServiceOrder {
   description: string;
   scheduledAt: number | null;
   items: OrderItem[];
+  /** Desconto combinado, em centavos. Já está fora do total. */
+  discount: number;
   total: number;
   /** Sinal recebido e ainda não devolvido. */
   paid: number;
@@ -137,10 +139,19 @@ export function validateLines(v: unknown, field: 'sku' | 'productId'): { key: st
 }
 
 export const lineValue = (price: number, qty: number) => Math.round((price * qty) / 1000);
-export function orderTotal(items: readonly OrderItem[]): number {
+export function orderTotal(items: readonly OrderItem[], discount = 0): number {
   const n = items.reduce((s, i) => s + lineValue(i.price, i.qty), 0);
   check(n <= MAX_CENTS, 'Total da OS acima do limite');
-  return n;
+  return Math.max(0, n - discount);
+}
+/** Regra única do desconto, para a loja e para o celular do dono. */
+export function checkDiscount(o: Pick<ServiceOrder, 'items' | 'discount' | 'paid' | 'status' | 'coverage'>, discount: number): void {
+  const gross = orderTotal(o.items);
+  check(isInt(discount), 'Desconto inválido');
+  check(o.coverage !== 'garantia', 'Atendimento em garantia já não é cobrado');
+  check(discount < gross || (!discount && !gross), 'O desconto precisa ser menor que o valor da OS');
+  check(o.status === 'orcamento' || discount >= o.discount, 'A OS já foi autorizada com este desconto. Agora ele só pode aumentar');
+  check(gross - discount >= o.paid, 'O cliente já pagou mais do que o valor com esse desconto. Devolva a diferença antes');
 }
 
 export interface OrderRules { payment: 'livre' | 'entrada' | 'total'; percent: number; /** O técnico pode receber no cliente. */ street: boolean }

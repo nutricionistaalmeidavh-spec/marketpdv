@@ -15,6 +15,7 @@
 - Sangria/suprimento e fechamento: use o menu de caixa e conte o dinheiro físico.
 
 ## Edição Loja e Serviços
+Passo a passo por pessoa, aprovação pelo celular, lucro e comissão: [Loja e Serviços](MANUAL-LOJA-E-SERVICOS.md).
 - Em Gestão > Configurações > Loja, escolha a edição **Loja e Serviços** e informe o nome que sai no cupom. Dá para voltar para Mercado quando quiser: os dados não mudam.
 - Mão de obra: cadastre como produto e marque **É serviço (sem estoque)**.
 - **Pessoas:** em Gestão > Pessoas, crie o acesso de cada um como Caixa, Estoquista, Gerente ou Administrador. O Estoquista só vê a separação de peças, sem preços.
@@ -56,6 +57,10 @@ Funciona com NFC-e e NF-e (produto) e NFS-e pelo padrão nacional (serviço). Tu
 - Estoque: entrada, ajuste, perda, lotes e validade. Compras: fornecedores, pedido e recebimento. Financeiro: contas, recorrências, conciliação OFX e DRE gerencial.
 - Rede: ative somente em rede privada, reinicie e pareie cada terminal com QR/PIN. Use contas distintas. Revogue aparelho perdido. Certificado local precisa ser confiável no aparelho.
 - Integrações opcionais: PSP Pix, Mercado Pago Point e IA. Podem exigir credenciais/taxas externas; nenhuma é necessária para o núcleo. Valide com a adquirente e equipamento antes de usar.
+
+## Demonstração e licença
+- **MarketPDV Demonstração**, no Menu Iniciar, abre uma loja fictícia em banco separado. Os dados voltam ao começo a cada abertura.
+- Avaliação de 15 dias. Licença vencida bloqueia vender e receber, antes de cobrar o cliente. O resto continua: consultas, fechamento, devolução e backup.
 
 ## Backup e atualização
 - Gestão > Backup e restauração cria/verifica backups. Copie .sqlite e .json juntos para outra mídia protegida; contém dados pessoais e credenciais.

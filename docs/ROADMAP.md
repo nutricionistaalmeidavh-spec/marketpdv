@@ -80,7 +80,7 @@ Convenções:
 | [x] | DRE gerencial com CMV (competência; compras de mercadoria e investimentos fora da despesa) | `server/reports.js` |
 | [x] | Dashboard e relatórios em PDF e XLSX: vendas por período, produto, categoria, operador, forma de pagamento, curva ABC, margem | `server/reports.js`, `src/analytics-model.js` |
 | [x] | Licenciamento pela Central ArtiSys (e-mail + código, avaliação de 15 dias, validação offline P-256, falha de rede não bloqueia) | `server/commercial.js` |
-| [ ] | Bloquear venda quando a licença estiver expirada ou revogada (`getLicense().status().usable` no executor de comandos) | |
+| [x] | Bloquear venda quando a licença estiver expirada ou revogada, antes de cobrar no Pix ou na maquininha; pagamento já aprovado ainda vira venda | `server/modules/pagamentos/liberado.ts` |
 | [x] | Instalador Windows NSIS (config), dados em `%APPDATA%/MarketPDV/dados`, servidor local embutido, aviso de atualização com autorização e checksum | `electron-builder.yml`, `desktop/update.cjs` |
 | [H] | Gerar o instalador com `build-runtime/node.exe` e a chave da Central; instalar, atualizar por cima e reinstalar preservando dados | |
 | [x] | Onboarding de primeiro acesso, dispensável e calculado pelo estado real; estados vazios que orientam | `src/onboarding.js` |
@@ -123,10 +123,12 @@ As quatro frentes (P0, P1, P2, P3+P4) foram feitas em paralelo e mescladas na ma
 
 ## Antes de vender
 
-- [H] Instalação limpa e por cima de versão anterior, preservando dados
+- [x] Instalação limpa e por cima de versão anterior, preservando dados (CI: `windows.yml`)
+- [H] Repetir em um PC de loja, com antivírus e impressora
 - [H] Ativação, recuperação de senha e reinstalação com licença real
 - [H] Periféricos físicos homologados (lista de modelos testados no manual)
-- [ ] Manual do cliente, capturas com dados fictícios e página do produto
+- [x] Manual do cliente ([Loja e Serviços](MANUAL-LOJA-E-SERVICOS.md)) e demonstração
+- [ ] Página do produto
 
 ## Edição Loja e Serviços
 
@@ -146,6 +148,13 @@ As quatro frentes (P0, P1, P2, P3+P4) foram feitas em paralelo e mescladas na ma
 | [x] | Número de série, garantia por peça e serviço, atendimento em garantia |
 | [x] | Contrato mensal: cobrança e visita automáticas |
 | [H] | Instalação completa com celular real, em campo |
+| [x] | Desconto na OS, com aprovação no local ou pelo celular do dono (operação exata, uma vez, 30 minutos) |
+| [x] | Dono vê, desconta e autoriza orçamento pelo celular, com o lucro estimado |
+| [x] | Lucro por OS com custo real das peças; garantia e contrato com linha própria na DRE |
+| [x] | Comissão por técnico, sobre serviços e peças, com estorno |
+| [x] | Modelos por ramo: câmeras, informática, elétrica, ar-condicionado e energia solar |
+| [x] | Demonstração com loja fictícia, em banco separado, com atalho próprio |
+| [x] | Instalador testado no CI: Windows limpo, por cima da versão publicada e aplicativo aberto |
 
 ## Nota fiscal
 

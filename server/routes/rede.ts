@@ -15,6 +15,8 @@ import {createCheckoutPix,pollCheckoutPix,dynamicEnabled} from '../modules/pagam
 import {pointEnabled,pointConfig,createPoint,pollPoint,cancelPoint} from '../modules/pagamentos/point.ts';
 import { paymentRuntime } from '../modules/pagamentos/runtime.ts';
 import { AppError } from '../errors.ts';
+import { mayCharge } from '../modules/pagamentos/liberado.ts';
+import { listTechnicians, technicianPay } from '../modules/servicos/lucro.ts';
 
 const day = /^\d{4}-\d{2}-\d{2}$/;
 const ms = (d: string) => Date.parse(d + 'T00:00:00-03:00');
@@ -76,6 +78,11 @@ registerRoute({
   },
 });
 
+registerRoute({ method: 'GET', path: '/api/tecnicos', permission: 'reports', handler: ({ db }) => ({ technicians: listTechnicians(db), names: (db.prepare("SELECT DISTINCT technician n FROM service_orders WHERE technician <> '' ORDER BY n COLLATE NOCASE LIMIT 200").all() as { n: string }[]).map((r) => r.n) }) });
+registerRoute({
+  method: 'GET', path: '/api/comissoes/tecnicos', permission: 'reports',
+  handler: ({ db, url }) => { const de = url.searchParams.get('de') ?? '', ate = url.searchParams.get('ate') ?? ''; check(day.test(de) && day.test(ate) && de <= ate, 'Período inválido'); return { pay: technicianPay(db, ms(de), ms(ate) + 86_400_000) }; },
+});
 registerRoute({
   method: 'GET',
   path: '/api/pagamentos',
@@ -96,6 +103,7 @@ registerRoute({
     const b = body as { saleId?: unknown; amountCents?: unknown };
     check(typeof b.saleId === 'string' && b.saleId.length <= 64, 'Venda inválida');
     check(Number.isSafeInteger(b.amountCents) && (b.amountCents as number) > 0, 'Valor inválido');
+    mayCharge(db,b.saleId);
     if(dynamicEnabled(db))return createCheckoutPix(db,user!.id,b.saleId,b.amountCents as number);
     const pix = paymentRuntime(db).pix;
     check(pix, 'Pix não configurado');
@@ -121,6 +129,7 @@ registerRoute({
   handler: async ({ db, body }) => {
     const tef = paymentRuntime(db).tef;
     check(tef, 'TEF não configurado');
+    mayCharge(db, '');
     try {
       return await tef.charge(body as never);
     } catch (e) {
@@ -168,6 +177,6 @@ registerRoute({
 registerRoute({method:'GET',path:'/api/checkout-settings',permission:'sale',handler:({db})=>({pix:paymentSettings(db).pix,pixDynamic:dynamicEnabled(db),point:pointEnabled(db)})});
 
 registerRoute({method:'GET',path:'/api/point/config',permission:'settings',handler:({db})=>{const c=pointConfig(db);return {enabled:c.enabled,terminal:c.terminal,hasToken:!!c.token};}});
-registerRoute({method:'POST',path:'/api/point/start',permission:'sale',handler:({db,user,body})=>createPoint(db,user!.id,body as Parameters<typeof createPoint>[2])});
+registerRoute({method:'POST',path:'/api/point/start',permission:'sale',handler:({db,user,body})=>{mayCharge(db,String((body as {id?:unknown})?.id??''));return createPoint(db,user!.id,body as Parameters<typeof createPoint>[2]);}});
 registerRoute({method:'GET',path:'/api/point/status',permission:'sale',handler:({db,user,url})=>pollPoint(db,user!.id,url.searchParams.get('id')??'')});
 registerRoute({method:'POST',path:'/api/point/cancel',permission:'cancel',handler:({db,user,body})=>cancelPoint(db,user!.id,String((body as {id?:string})?.id??''))});

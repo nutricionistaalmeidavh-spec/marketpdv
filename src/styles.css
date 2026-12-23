@@ -496,3 +496,27 @@ kbd {
 .hint.warn ul { margin: 4px 0 0; padding-left: 18px; }
 .hint.warn .btn { margin-top: 8px; color: var(--ink-900); }
 @media (max-width: 640px) { .nf-kindrow { grid-template-columns: 1fr 1fr; } .nf-kindrow .nf-check { grid-column: 1 / -1; } .nf-row { grid-template-columns: 18px 1fr; } .nf-row > small { grid-column: 2; } }
+
+/* Gestão das OS, aprovação à distância e licença */
+.license-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; padding: 6px 14px; background: var(--amber-50); color: #533b00; font-size: 13px; }
+.license-bar.blocked { background: #fdecea; color: #8c1d18; font-weight: 600; }
+.approval-remote { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 10px 0; display: grid; gap: 8px; justify-items: start; }
+.approval-remote p { margin: 0; }
+.os-jobs { display: flex; flex-wrap: wrap; gap: 6px; }
+.os-jobs .btn { font-size: 12.5px; padding: 5px 10px; min-height: 0; }
+.os-profit .neg, .neg { color: #b3261e; }
+.os-period { max-width: 460px; margin-bottom: 12px; }
+.os-totals { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 12px; }
+.os-totals > div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--surface); display: grid; gap: 2px; min-width: 0; }
+.os-totals span, .os-totals small { font-size: 12px; color: var(--ink-600); }
+.os-totals strong { font-size: 18px; overflow-wrap: anywhere; }
+.op-table .num { text-align: right; white-space: nowrap; }
+.starter { max-height: 46vh; overflow: auto; margin-bottom: 12px; }
+@media (max-width: 760px) { .os-totals { grid-template-columns: 1fr 1fr; } }
+.app:has(> .license-bar) { grid-template-rows: auto auto 1fr auto; }
+.starter > .two { grid-template-columns: 1fr 120px; font-size: 13.5px; }
+.starter input { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; width: 100%; text-align: right; background: var(--surface); }
+.com-tec { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+.demo-tag { position: fixed; left: 50%; bottom: 4px; transform: translateX(-50%); z-index: 60; background: #533b00; color: #fff; font-size: 12px; padding: 4px 12px; border-radius: 999px; pointer-events: none; white-space: nowrap; }
+.demo-person { display: grid; justify-items: start; gap: 2px; text-align: left; padding: 10px 14px; height: auto; }
+.demo-person small { color: var(--ink-600); font-weight: 400; }

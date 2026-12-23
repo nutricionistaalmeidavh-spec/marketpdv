@@ -31,7 +31,7 @@ export function Comissoes() {
     <section className="pn">
       <header className="pn-head pn-row">
         <div>
-          <h2><BadgePercent size={18} /> Comissões</h2>
+          <h2><BadgePercent size={18} /> Vendedores</h2>
           <p className="muted">Sobre o valor líquido dos itens (depois do desconto). Devolução estorna na mesma proporção.</p>
         </div>
         <div className="pn-inline">

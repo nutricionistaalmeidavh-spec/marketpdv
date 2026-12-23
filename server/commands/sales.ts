@@ -17,6 +17,9 @@ import { billableOrder, billOrder, reopenOrderOfSale, reservedBySku, shelfQty } 
 import { storeProfile } from './servicos.ts';
 import { liveNotes } from '../modules/fiscal/repo.ts';
 import { getLicense } from '../modules/licenca/instancia.ts';
+import { payTechnician, reverseTechnician } from '../modules/servicos/lucro.ts';
+import { paidCheckout } from '../modules/pagamentos/liberado.ts';
+import { formatBRL } from '../../src/domain/money.ts';
 
 /** Formas aceitas (P1: crédito, débito e fiado). A coluna é TEXT: novas formas não pedem migration. */
 export const PAYMENT_METHODS = new Set(['dinheiro', 'credito', 'debito', 'pix', 'fiado', 'adiantamento']);
@@ -89,7 +92,8 @@ export interface SaleSummary {
 
 /** `ordered`: itens da OS, com quantidade e preço combinados na autorização. */
 function verifyCatalog(db:Db,s:SaleInput,now:number) {
-  const ordered=new Map(s.orderId?billableOrder(db,s.orderId).items.map(i=>[i.productId,i]):[]);
+  const order=s.orderId?billableOrder(db,s.orderId):null,agreedOff=order?.discount??0;
+  const ordered=new Map(order?order.items.map(i=>[i.productId,i]):[]);
   for(const o of ordered.values())check(s.items.some(i=>i.productId===o.productId&&i.qty===o.qty),'Os itens da OS não podem mudar no caixa. Ajuste a OS e cobre de novo');
   const catalog=new Map(loadCatalog(db,s.items.map(i=>i.productId)).map(p=>[p.id,p]));
   const seen=new Set<string>();
@@ -105,7 +109,8 @@ function verifyCatalog(db:Db,s:SaleInput,now:number) {
   });
   const promo=promotionDiscounts(s.items.map((i,n)=>({sku:i.productId,qty:products[n].unit==='kg'?i.qty:i.qty/1000,price:i.unitPrice,unit:products[n].unit})).filter(i=>!ordered.has(i.sku)),activePromotions(loadPromotions(db),now)).discounts.reduce((n,v)=>n+v,0);
   check(s.discount>=promo,'Promoção alterada; confira o carrinho');
-  return {products,promo,ordered};
+  check(s.discount>=promo+agreedOff,'O desconto combinado na OS mudou. Abra a cobrança de novo');
+  return {products,promo:promo+agreedOff,ordered};
 }
 /** Peças guardadas para OS que esta venda de balcão consumiria. */
 function eatsReserve(db:Db,s:SaleInput,ordered:ReadonlyMap<string,unknown>):string[]{
@@ -131,8 +136,10 @@ registerCommand<SaleInput, SaleSummary>({
     const eaten=can(user,'stock')?[]:eatsReserve(db,s,ordered);
     return eaten.length?{ reason: `Reservado para ordem de serviço: ${eaten.join(', ')}. Vender exige liberação`, permission: 'stock' }:null;
   },
+  summary: (_c, s) => { const t=saleTotals(s);return [['Cliente',s.customer??'Consumidor final'],['Itens',s.items.map(i=>`${String(i.qty/1000).replace('.',',')} ${i.name}`).join(', ').slice(0,300)],['Valor cheio',formatBRL(t.subtotal)],['Desconto',formatBRL(s.discount)],['Fica por',formatBRL(t.total)]]; },
   run: ({ db, user, now, commandId, approvedBy }, s) => {
-    check(getLicense().status().usable,'Licença indisponível; regularize em Gestão > Licença');
+    // Pagamento eletrônico já aprovado precisa virar venda, mesmo que a licença tenha vencido no meio.
+    check(getLicense().status().usable||paidCheckout(db,commandId),'Licença vencida. Regularize em Gestão > Licença para voltar a vender');
     checkPoint(db,user.id,commandId,s.payments);
     checkCheckoutPix(db,user.id,commandId,s.payments.filter(p=>p.method==='pix').reduce((n,p)=>n+p.amount,0));
     const {products,ordered}=verifyCatalog(db,s,now);
@@ -168,7 +175,11 @@ registerCommand<SaleInput, SaleSummary>({
       lancarComissaoVenda(db,{saleId:id,sellerId:seller,itens:products.map((p,n)=>({category:p.category,netCents:gross[n]-discounts[n]})),now});
     }
     enqueueReceipt(db,id,{store:{name:storeProfile(db).name},number,at:new Date(now),operator:user.name,customer:s.customer??undefined,lines:s.items.map((i,n)=>({name:[products[n].name,products[n].detail].filter(Boolean).join(' '),qty:i.qty,unit:products[n].unit,price:i.unitPrice,total:lineTotal(i.unitPrice,i.qty)})),subtotal:t.subtotal,discount:s.discount,total:t.total,payments:s.payments.map(p=>({label:p.method==='adiantamento'?'Sinal já pago':p.method,amount:p.amount})),change:t.change,fiadoDue:s.fiado?.due},now);
-    if (s.orderId) billOrder(db, s.orderId, id, now);
+    if (order) {
+      const gross=s.items.map(i=>lineTotal(i.unitPrice,i.qty)),off=s.discount?allocateCents(gross,s.discount):gross.map(()=>0);
+      payTechnician(db,order,id,s.items.flatMap((i,n)=>ordered.has(i.productId)?[{service:!!products[n].service,net:gross[n]-off[n]}]:[]),now);
+      billOrder(db, order.id, id, now);
+    }
     consumeCheckoutPix(db,commandId,id);consumePoint(db,commandId,id);
     return { id, number, total: t.total, change: t.change, createdAt: now, shortages, reserveSold };
   },
@@ -210,6 +221,7 @@ registerCommand({
     const reverse=db.prepare("INSERT INTO stock_moves(id,sku,kind,qty,unit_cost,lot_id,reason,ref,at,user_id) VALUES(?,?,'devolucao_cliente',?,?,?,?,?,?,?)");
     for(const m of moves)reverse.run('cancel:'+m.id,m.sku,-m.qty,m.unit_cost,m.lot_id,d.reason,d.saleId,now,user.id);
     if(sale.total>0)estornarComissao(db,{saleId:d.saleId,devolucaoId:'cancel:'+d.saleId,devolvidoCents:sale.total,now});
+    reverseTechnician(db,d.saleId,'cancel:'+d.saleId,null,now);
     db.prepare('INSERT INTO sale_cancellations(sale_id,reason,user_id,user_name,approved_by,created_at) VALUES(?,?,?,?,?,?)')
       .run(d.saleId, d.reason, user.id, user.name, approvedBy?.name ?? null, now);
     reopenOrderOfSale(db, d.saleId, now);

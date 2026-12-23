@@ -14,7 +14,7 @@ export function demoOrders(catalog: ReadonlyMap<string, Product>, now = Date.now
   return seed.map(([number, status, customer, technician, description, lines, hours, paid, taken]) => {
     const items: OrderItem[] = lines.map(([productId, n]) => ({ productId, qty: n * 1000, price: catalog.get(productId)?.price ?? 0 })), total = orderTotal(items);
     return {
-      id: 'demo-' + number, number, kind: 'campo', status, customer, phone: '', address: '', equipment: '', technician, description, scheduledAt: hours ? now + hours * HOUR : null, items, total, paid,
+      id: 'demo-' + number, number, kind: 'campo', status, customer, phone: '', address: '', equipment: '', technician, description, scheduledAt: hours ? now + hours * HOUR : null, items, discount: 0, total, paid,
       auth: status === 'orcamento' ? null : { at: now - 48 * HOUR, by: customer, how: 'whatsapp', total },
       parts: taken ? items.filter((i) => !catalog.get(i.productId)?.service).map((i) => ({ sku: i.productId, separated: 0, taken: i.qty, returned: 0 })) : [], moves: [],
       fieldType: '', coverage: '', coverageRef: null, completedAt: null, field: null, receipts: [], files: [], serials: [], warranties: [],
@@ -27,8 +27,8 @@ export function demoRun(list: ServiceOrder[], action: string, d: any, catalog: R
   const now = Date.now(), old = list.find((o) => o.id === d.id), change = (p: Partial<ServiceOrder>) => list.map((o) => (o.id === d.id ? { ...o, ...p, updatedAt: now } : o));
   if (action === 'order.save') {
     const items: OrderItem[] = d.items.map((i: { productId: string; qty: number }) => ({ ...i, price: old?.items.find((x) => x.productId === i.productId)?.price ?? catalog.get(i.productId)?.price ?? 0 }));
-    const { authorization: _a, ...f } = d, next = { ...f, items, total: orderTotal(items) };
-    return old ? change(next) : [{ ...next, number: Math.max(0, ...list.map((o) => o.number)) + 1, status: 'orcamento', paid: 0, auth: null, parts: [], moves: [], fieldType: '', coverage: '', coverageRef: null, completedAt: null, field: null, receipts: [], files: [], serials: [], warranties: [], saleId: null, saleNumber: null, createdAt: now, updatedAt: now }, ...list];
+    const { authorization: _a, ...f } = d, next = { ...f, items, total: orderTotal(items, old?.discount) };
+    return old ? change(next) : [{ ...next, number: Math.max(0, ...list.map((o) => o.number)) + 1, status: 'orcamento', discount: 0, paid: 0, auth: null, parts: [], moves: [], fieldType: '', coverage: '', coverageRef: null, completedAt: null, field: null, receipts: [], files: [], serials: [], warranties: [], saleId: null, saleNumber: null, createdAt: now, updatedAt: now }, ...list];
   }
   if (!old) throw new Error('Ordem de serviço não encontrada');
   const states = partStates(old, (id) => !catalog.get(id)?.service);
@@ -41,6 +41,7 @@ export function demoRun(list: ServiceOrder[], action: string, d: any, catalog: R
       if (states.some((s) => s.left)) throw new Error('Falta retirar peças do estoque');
       return change({ status: 'concluida' });
     case 'order.reopen': return change({ status: 'execucao' });
+    case 'order.discount': return change({ discount: d.discount, total: orderTotal(old.items, d.discount) });
     case 'order.pay': return change({ paid: old.paid + d.amount });
     case 'order.refund': return change({ paid: old.paid - d.amount });
     case 'order.cancel':

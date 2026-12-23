@@ -22,10 +22,11 @@ import nuvem from './0480_nuvem.ts';
 import pedidos from './0490_pedidos.ts';
 import campo from './0500_campo_posvenda.ts';
 import fiscal from './0510_fiscal.ts';
+import gestaoOs from './0520_gestao_os.ts';
 export interface Migration {
   version: number;
   name: string;
   sql: string;
 }
 
-export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix, exchanges, point, stockBalance, lojaServicos, nuvem, pedidos, campo, fiscal];
+export const MIGRATIONS: readonly Migration[] = [fundacao, vendas, operacao, financeiro, rede, comissoes, snapshots, financeLinks, returns, pix, exchanges, point, stockBalance, lojaServicos, nuvem, pedidos, campo, fiscal, gestaoOs];

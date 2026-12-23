@@ -7,6 +7,7 @@ import { onChange } from '../rede/events.ts';
 import { snapshot } from './retrato.ts';
 import { applyField, forgetCloudInfo, saveCloudInfo } from '../servicos/campo.ts';
 import { emitChange } from '../rede/events.ts';
+import { pendingApprovals } from '../../approvals.ts';
 import { downloadPhotos } from './fotos.ts';
 import { applyRequest, markDelivered, pendingReplies, type Request } from './pedidos.ts';
 
@@ -16,6 +17,8 @@ const BATCH_BYTES = 150_000, BATCH_ITEMS = 15;
 type Send = typeof fetch;
 export interface BridgeStatus { linked: boolean; url: string; since: number; lastSent: number | null; error: string }
 
+/** Alguém está parado no caixa esperando o dono responder: conversa já com a nuvem. */
+export const nudgeBridge = () => wake();
 export const cloudLink = (db: Db) => getSetting<Link | null>(db, KEY, null);
 let status: { lastSent: number | null; error: string } = { lastSent: null, error: '' }, wake = () => {};
 export function bridgeStatus(db: Db): BridgeStatus {
@@ -114,7 +117,7 @@ export function createBridge(opts: { db: () => Db; send?: Send; now?: () => numb
     const link = cloudLink(db), t = now();
     if (!link || link.rejected) return;
     if (link.token !== token) { token = link.token; last = 0; asked = 0; full = 0; fails = 0; askFails = 0; dirty = true; }
-    if (t - asked >= (askFails ? Math.min(10 * MIN, MIN * 2 ** (askFails - 1)) : 30_000)) {
+    if (t - asked >= (askFails ? Math.min(10 * MIN, MIN * 2 ** (askFails - 1)) : pendingApprovals(db, t).length ? 5000 : 30_000)) {
       busy = true; asked = t;
       try { if (await pull(db, opts.send, t)) { dirty = true; last = 0; } askFails = 0; } // o dono vê o resultado sem esperar o próximo envio
       catch (e) { askFails++; status = { ...status, error: (e as Error).message }; }
@@ -130,7 +133,7 @@ export function createBridge(opts: { db: () => Db; send?: Send; now?: () => numb
     catch (e) { dirty = dirty || was; fails++; status = { ...status, error: (e as Error).message }; }
     finally { busy = false; }
   };
-  const off = onChange(() => { dirty = true; }), timer = setInterval(() => void tick(), opts.every ?? 10_000);
+  const off = onChange(() => { dirty = true; }), timer = setInterval(() => void tick(), opts.every ?? 5000);
   timer.unref();
   wake = () => { last = 0; asked = 0; fails = 0; askFails = 0; void tick(); };
   return { tick, stop: () => { off(); clearInterval(timer); wake = () => {}; } };

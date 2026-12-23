@@ -10,6 +10,8 @@ export interface DreInput {
   accounts: Account[];
   /** Perdas de estoque (vencimento, quebra) a custo, no período. */
   losses?: number;
+  /** Custo das peças usadas em OS sem cobrança (garantia e contrato), por dia. */
+  covered?: { date: string; cost: number }[];
   period: Period;
 }
 
@@ -31,7 +33,7 @@ export interface Dre {
 
 const inside = (d: string, p: Period) => d >= p.from && d <= p.to;
 
-export function buildDre({ sales, accounts, losses = 0, period }: DreInput): Dre {
+export function buildDre({ sales, accounts, losses = 0, covered = [], period }: DreInput): Dre {
   const r = salesReport(sales, period);
   const scoped = accounts.filter((a) => !a.cancelled && inside(a.competence, period));
   const sum = (pred: (a: Account) => boolean) => scoped.filter(pred).reduce((n, a) => n + a.amount, 0);
@@ -41,7 +43,8 @@ export function buildDre({ sales, accounts, losses = 0, period }: DreInput): Dre
   const otherIncome = sum((a) => a.kind === 'receber' && (a.category === 'outras_receitas' || a.category === 'outros'));
 
   const netRevenue = r.gross - r.discount - r.returned;
-  const grossProfit = netRevenue - r.cost - losses;
+  const warranty = covered.filter((c) => inside(c.date, period)).reduce((n, c) => n + c.cost, 0);
+  const grossProfit = netRevenue - r.cost - losses - warranty;
   const result = grossProfit - r.fees - taxes - operating - otherExpenses + otherIncome;
   const pct = (v: number) => (netRevenue ? (100 * v) / netRevenue : null);
   const line = (id: string, label: string, raw: number, level: 0 | 1 = 1): DreLine => {
@@ -62,6 +65,7 @@ export function buildDre({ sales, accounts, losses = 0, period }: DreInput): Dre
       line('liquida', 'Receita líquida', netRevenue, 0),
       line('cmv', '(-) CMV (custo das mercadorias vendidas)', -r.cost),
       line('perdas', '(-) Perdas de estoque', -losses),
+      ...(warranty ? [line('garantia', '(-) Peças em garantia e contrato', -warranty)] : []),
       line('lucro_bruto', 'Lucro bruto', grossProfit, 0),
       line('taxas', '(-) Taxas de cartão', -r.fees),
       line('impostos', '(-) Impostos e taxas', -taxes),

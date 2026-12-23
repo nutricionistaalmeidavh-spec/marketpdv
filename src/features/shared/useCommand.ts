@@ -17,7 +17,7 @@ export function useCommand() {
       let result: R;
       try { result = await command<R>(action, data, id); } catch (e) {
         if (!(e instanceof ApiError) || !e.needsApproval) throw e;
-        const approval = await requestApproval(e.message);
+        const approval = await requestApproval(e.message, { action, data });
         if (!approval) throw new Error('Operação não autorizada');
         result = await command<R>(action, { ...data, approval }, id);
       }

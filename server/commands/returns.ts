@@ -8,6 +8,7 @@ import {applyRefundEffects} from './operacao.ts';
 import {loadCatalog,loadPromotions} from '../modules/p1/repo.ts';
 import {activePromotions,promotionDiscounts} from '../../src/features/promotions/promotions.ts';
 import {estornarComissao} from './diferenciais.ts';
+import {reverseTechnician} from '../modules/servicos/lucro.ts';
 import {depositMethods,orderOfSale,restockFromOrder} from '../modules/servicos/repo.ts';
 
 type Method='dinheiro'|'credito'|'debito'|'pix'|'fiado';
@@ -57,6 +58,7 @@ export function runReturn(ctx:CommandContext,d:ReturnType<typeof parse>){
    for(const m of moves){const qty=-Number(m.qty),used=Math.min(skip,qty);skip-=used;const take=Math.min(left,qty-used);if(take>0){insert.run(commandId+':'+String(m.id),line.sku,take,Number(m.unit_cost),m.lot_id,d.reason,d.saleId,now,user.id);left-=take;}if(!left)break;}
    check(left===0,'Movimento original de estoque não encontrado; não é possível repor automaticamente');
  }
+ reverseTechnician(db,d.saleId,commandId,p.lines.map(l=>({sku:l.sku,amount:l.amount})),now);
  if(p.amount)estornarComissao(db,{saleId:d.saleId,devolucaoId:commandId,devolvidoCents:p.amount,now});
  db.prepare('INSERT INTO sale_returns(id,sale_id,reason,user_id,created_at,amount,lines,payments) VALUES(?,?,?,?,?,?,?,?)').run(commandId,d.saleId,d.reason,user.id,now,p.amount,JSON.stringify(p.lines),JSON.stringify(p.payments));
  return {id:commandId,...p};

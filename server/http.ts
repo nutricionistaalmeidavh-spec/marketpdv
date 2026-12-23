@@ -175,7 +175,7 @@ export function createLocalServer(opts: LocalServerOptions): Server {
     method: 'GET',
     path: '/api/auth/status',
     public: true,
-    handler: ({ user }) => ({ setup: userCount(db) === 0, user: user ? publicUser(user) : null }),
+    handler: ({ user }) => ({ setup: userCount(db) === 0, user: user ? publicUser(user) : null, ...(process.env.MARKETPDV_DEMO === '1' ? { demo: true } : {}) }),
   });
 
   add({
