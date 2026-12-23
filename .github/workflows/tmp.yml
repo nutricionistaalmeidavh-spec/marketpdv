@@ -1,0 +1,24 @@
+name: tmp impressora
+on: { push: { branches: ['tmp/**'] } }
+jobs:
+  fiscal: { uses: ./.github/workflows/fiscal.yml }
+  t:
+    needs: fiscal
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: npm }
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with: { name: MarketPDV-fiscal-x64, path: build-fiscal }
+      - shell: pwsh
+        run: |
+          $env:MARKETPDV_FISCAL = "$PWD\build-fiscal"
+          Get-Printer | Format-Table Name, DriverName
+          "== com impressora"; node --disable-warning=ExperimentalWarning fiscal/prova.ts; "saida $LASTEXITCODE"
+          Get-Printer | Remove-Printer -ErrorAction Continue
+          "== sem impressora"; node --disable-warning=ExperimentalWarning fiscal/prova.ts; "saida $LASTEXITCODE"
+          Stop-Service Spooler -Force
+          "== sem servico"; node --disable-warning=ExperimentalWarning fiscal/prova.ts; "saida $LASTEXITCODE"
+          exit 0
